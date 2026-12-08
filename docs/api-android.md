@@ -15,7 +15,7 @@ Since `autolinking` uses `react-native.config.js` to link plugins, constructors 
   <string moduleConfig="true" name="CodePushServerUrl">https://api.aetherpush.com</string>
   ```
 
-The Java API is made available by importing the `com.microsoft.codepush.react.CodePush` class into your `MainActivity.java` file, and consists of a single public class named `CodePush`.
+The Java API is a single public class, `com.microsoft.codepush.react.CodePush`. Autolinking adds it to your app, and your `MainApplication` imports it to return `CodePush.getJSBundleFile()` (see [Android setup](setup-android.md)).
 
 ### Java API Reference (Android)
 
@@ -25,28 +25,28 @@ Constructs the CodePush client runtime and represents the `ReactPackage` instanc
 
 ##### Constructors
 
-- **CodePush(String deploymentKey, Activity mainActivity)** - Creates a new instance of the CodePush runtime, that will be used to query the service for updates via the provided deployment key. The `mainActivity` parameter should always be set to `this` when configuring your React packages list inside the `MainActivity` class. This constructor puts the CodePush runtime into "release mode", so if you want to enable debugging behavior, use the following constructor instead.
+- **CodePush()** - Does no work until the module is first requested. With only this constructor, `getJSBundleFile()` throws at app startup, because no initialized instance exists yet.
 
-- **CodePush(String deploymentKey, Activity mainActivity, bool isDebugMode)** - Equivalent to the previous constructor but allows you to specify whether you want the CodePush runtime to be in debug mode or not. When using this constructor, the `isDebugMode` parameter should always be set to `BuildConfig.DEBUG` in order to stay synchronized with your build type. When putting CodePush into debug mode, the following behaviors are enabled:
+- **CodePush(Context context)** - The constructor autolinking uses (`react-native.config.js`). It initializes at once, reading the deployment key from `strings.xml`, so that `getJSBundleFile()` finds an initialized instance at app startup.
 
-    1. Old CodePush updates aren't deleted from storage whenever a new binary is deployed to the emulator/device. This behavior enables you to deploy new binaries, without bumping the version during development, and without continuously getting the same update every time your app calls `sync`.
+- **CodePush(String deploymentKey, Context context)** - Initializes with the given deployment key, in release mode.
 
-    2. The local cache that the React Native runtime maintains in debug mode is deleted whenever a CodePush update is installed. This ensures that when the app is restarted after an update is applied, you will see the expected changes. As soon as [this PR](https://github.com/facebook/react-native/pull/4738) is merged, we won't need to do this anymore.
-
-- **CodePush(String deploymentKey, Context context, boolean isDebugMode, Integer publicKeyResourceDescriptor)** - Equivalent to the previous constructor, but allows you to specify the public key resource descriptor needed to read public key content. Please refer to [Code Signing](setup-android.md#code-signing-setup) section for more details about the Code Signing Feature.
-
-- **CodePush(String deploymentKey, Context context, boolean isDebugMode, String serverUrl)** Constructor allows you to specify CodePush Server Url. The Default value: `"https://api.aetherpush.com"` is overridden by value specified in `serverUrl`.
+With the first two, debug mode follows the app's debuggable flag. All three read the public key and the server URL from `strings.xml`, as described under Resource Configuration above. No public constructor takes a public key or a server URL.
 
 ##### Public Methods
 
-- **setDeploymentKey(String deploymentKey)** - Sets the deployment key that the app should use when querying for updates. This is a dynamic alternative to setting the deployment key in Codepush constructor/builder and/or specifying a deployment key in JS when calling `checkForUpdate` or `sync`.
+- **setDeploymentKey(String deploymentKey)** - Sets the deployment key that the app should use when querying for updates. This is a dynamic alternative to setting the deployment key in `strings.xml` and/or specifying a deployment key in JS when calling `checkForUpdate` or `sync`.
+
+- **getPackageFolder()** - Returns the path to the current update folder, or `null` when no update is installed.
 
 ##### Static Methods
 
-- **getBundleUrl()** - Returns the path to the most recent version of your app's JS bundle file, assuming that the resource name is `index.android.bundle`. If your app is using a different bundle name, then use the overloaded version of this method which allows specifying it. This method has the same resolution behavior as the Objective-C equivalent described above.
+- **getJSBundleFile()** - Returns the path to the most recent version of your app's JS bundle file, assuming that the resource name is `index.android.bundle`. Your `MainApplication` returns it so React Native loads the current update. It throws `CodePushNotInitializedException` if no initialized CodePush instance exists yet.
 
-- **getBundleUrl(String bundleName)** - Returns the path to the most recent version of your app's JS bundle file, using the specified resource name (like `index.android.bundle`). This method has the same resolution behavior as the Objective-C equivalent described above.
+- **getJSBundleFile(String bundleName)** - The same, using the specified resource name.
 
-- **getPackageFolder()** - Returns the path to the current update folder.
+- **getBundleUrl()** and **getBundleUrl(String bundleName)** - Deprecated. They return the same paths as `getJSBundleFile()` and `getJSBundleFile(bundleName)`.
+
+- **getInstance(String deploymentKey, Context context, boolean isDebugMode)** - Returns the shared CodePush instance, creating it with the given deployment key and debug mode if none exists yet.
 
 - **overrideAppVersion(String appVersionOverride)** - Sets the version of the application's binary interface, which would otherwise default to the Play Store version specified as the `versionName` in the `build.gradle`. This should be called a single time, before the CodePush instance is constructed.
