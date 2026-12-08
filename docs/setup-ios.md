@@ -121,7 +121,7 @@ Before doing anything, please [read the docs][ats] first.
 
 You can self sign bundles during release and verify its signature before installation of update. For more info about Code Signing please refer to [relevant code-push documentation section](https://github.com/microsoft/code-push/tree/v3.0.1/cli#code-signing).
 
-In order to configure Public Key for bundle verification you need to add record in `Info.plist` with name `CodePushPublicKey` and string value of public key content. Example:
+In order to configure Public Key for bundle verification you need to add record in `Info.plist` with name `CodePushPublicKey` and string value of public key content. Use an RSA key of at least 2048 bits. Example:
 
 ```xml
 <plist version="1.0">
@@ -130,8 +130,8 @@ In order to configure Public Key for bundle verification you need to add record 
 
       <key>CodePushPublicKey</key>
       <string>-----BEGIN PUBLIC KEY-----
-         MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBANkWYydPuyOumR/sn2agNBVDnzyRpM16NAUpYPGxNgjSEp0etkDNgzzdzyvyl+OsAGBYF3jCxYOXozum+uV5hQECAwEAAQ==
-         -----END PUBLIC KEY-----</string>
+...
+-----END PUBLIC KEY-----</string>
 
       <!-- ...other configs... -->
    </dict>
