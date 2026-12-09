@@ -20,6 +20,7 @@ public class CodePushConstants {
     public static final String PENDING_UPDATE_HASH_KEY = "hash";
     public static final String PENDING_UPDATE_IS_LOADING_KEY = "isLoading";
     public static final String PENDING_UPDATE_KEY = "CODE_PUSH_PENDING_UPDATE";
+    public static final String PENDING_UPDATE_REPLACES_KEY = "replaces";
     public static final String PREVIOUS_PACKAGE_KEY = "previousPackage";
     public static final String REACT_NATIVE_LOG_TAG = "ReactNative";
     public static final String RELATIVE_BUNDLE_PATH_KEY = "bundlePath";
@@ -32,4 +33,16 @@ public class CodePushConstants {
     public static final String LATEST_ROLLBACK_TIME_KEY = "time";
     public static final String LATEST_ROLLBACK_COUNT_KEY = "count";
     public static final String CLIENT_UNIQUE_ID_KEY = "clientUniqueId";
+    public static final String ROLLBACK_REPORT_KEY = "CODE_PUSH_ROLLBACK_REPORT";
+    public static final String BINARY_IDENTITY_KEY = "CODE_PUSH_BINARY_IDENTITY";
+    public static final String STAGING_FOLDER_NAME = "staging";
+    public static final String STAGED_DOWNLOAD_FILE_NAME = "download";
+    public static final String STAGED_PACKAGE_FOLDER_NAME = "package";
+    public static final String LABEL_KEY = "label";
+    public static final String APP_VERSION_KEY = "appVersion";
+    public static final String DEPLOYMENT_KEY_KEY = "deploymentKey";
+    public static final int MAX_FAILED_UPDATES = 32;
+    public static final int MAX_RECORDED_FIELD_LENGTH = 128;
+    public static final String SIGNATURE_REJECTED_ERROR_CODE = "CodePushSignatureRejected";
+    public static final String INVALID_UPDATE_ERROR_CODE = "CodePushInvalidUpdate";
 }

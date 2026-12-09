@@ -1,17 +1,8 @@
 package com.microsoft.codepush.react;
 
 import android.content.Context;
-import android.util.Base64;
-
-import com.nimbusds.jose.JWSVerifier;
-import com.nimbusds.jose.crypto.RSASSAVerifier;
-import com.nimbusds.jwt.SignedJWT;
-
-import java.security.interfaces.*;
 
 import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -20,18 +11,17 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.DigestInputStream;
-import java.security.KeyFactory;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.PublicKey;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Map;
+import java.util.List;
 
 public class CodePushUpdateUtils {
 
     public static final String NEW_LINE = System.getProperty("line.separator");
+    private static final int PACKAGE_HASH_LENGTH = 64;
+    private static final String SIGNATURE_FILE_RELATIVE_PATH = CodePushConstants.CODE_PUSH_FOLDER_PREFIX + "/" + CodePushConstants.BUNDLE_JWT_FILE;
 
     // Note: The hashing logic here must mirror the hashing logic in other native SDK's, as well as in the
     // CLI. Ensure that any changes here are propagated to these other locations.
@@ -100,24 +90,111 @@ public class CodePushUpdateUtils {
         return String.format("%064x", new java.math.BigInteger(1, hash));
     }
 
+    public static boolean isValidPackageHash(String packageHash) {
+        if (packageHash == null || packageHash.length() != PACKAGE_HASH_LENGTH) {
+            return false;
+        }
+        for (int i = 0; i < packageHash.length(); i++) {
+            char character = packageHash.charAt(i);
+            boolean isLowercaseHexDigit = (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
+            if (!isLowercaseHexDigit) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static String computeFileHash(File file) throws IOException {
+        return computeHash(new FileInputStream(file));
+    }
+
     public static void copyNecessaryFilesFromCurrentPackage(String diffManifestFilePath, String currentPackageFolderPath, String newPackageFolderPath) throws IOException {
+        List<String> deletedFiles = readDeletedFiles(diffManifestFilePath);
         if (currentPackageFolderPath == null || !new File(currentPackageFolderPath).exists()) {
             CodePushUtils.log("Unable to copy files from current package during diff update, because currentPackageFolderPath is invalid.");
             return;
         }
         FileUtils.copyDirectoryContents(currentPackageFolderPath, newPackageFolderPath);
-        JSONObject diffManifest = CodePushUtils.getJsonObjectFromFile(diffManifestFilePath);
+        new File(newPackageFolderPath, CodePushConstants.PACKAGE_FILE_NAME).delete();
+        deleteFilesConfinedToFolder(new File(newPackageFolderPath), deletedFiles);
+    }
+
+    private static List<String> readDeletedFiles(String diffManifestFilePath) throws IOException {
+        Object deletedFiles;
         try {
-            JSONArray deletedFiles = diffManifest.getJSONArray("deletedFiles");
-            for (int i = 0; i < deletedFiles.length(); i++) {
-                String fileNameToDelete = deletedFiles.getString(i);
-                File fileToDelete = new File(newPackageFolderPath, fileNameToDelete);
-                if (fileToDelete.exists()) {
-                    fileToDelete.delete();
-                }
+            deletedFiles = CodePushUtils.getJsonObjectFromFile(diffManifestFilePath).opt("deletedFiles");
+        } catch (CodePushMalformedDataException | StackOverflowError e) {
+            throw new CodePushInvalidUpdateException("Update is invalid - the diff manifest is not a JSON object.", false);
+        }
+        if (!(deletedFiles instanceof JSONArray)) {
+            throw new CodePushInvalidUpdateException("Update is invalid - the diff manifest has no deletedFiles array.", false);
+        }
+
+        JSONArray deletedFilesArray = (JSONArray) deletedFiles;
+        List<String> deletedFilePaths = new ArrayList<>();
+        for (int i = 0; i < deletedFilesArray.length(); i++) {
+            Object deletedFile = deletedFilesArray.opt(i);
+            if (!(deletedFile instanceof String)) {
+                throw new CodePushInvalidUpdateException("Update is invalid - the diff manifest lists a deleted file that is not a string.", false);
             }
-        } catch (JSONException e) {
-            throw new CodePushUnknownException("Unable to copy files from current package during diff update", e);
+            deletedFilePaths.add((String) deletedFile);
+        }
+        return deletedFilePaths;
+    }
+
+    private static void deleteFilesConfinedToFolder(File folder, List<String> relativePaths) throws IOException {
+        String folderCanonicalPrefix = folder.getCanonicalPath() + File.separator;
+        for (String relativePath : relativePaths) {
+            if (!isConfinedRelativePath(relativePath)) {
+                CodePushUtils.log("Skipping deletedFiles entry outside the update folder: " + relativePath);
+                continue;
+            }
+
+            File fileToDelete = new File(folder, relativePath);
+            if (!fileToDelete.getCanonicalPath().startsWith(folderCanonicalPrefix)) {
+                CodePushUtils.log("Skipping deletedFiles entry outside the update folder: " + relativePath);
+                continue;
+            }
+
+            if (fileToDelete.exists()) {
+                fileToDelete.delete();
+            }
+        }
+    }
+
+    private static boolean isConfinedRelativePath(String relativePath) {
+        if (relativePath.isEmpty() || relativePath.startsWith("/") || relativePath.indexOf('\0') >= 0 || relativePath.indexOf('\\') >= 0) {
+            return false;
+        }
+        for (String segment : relativePath.split("/", -1)) {
+            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static void deleteHashIgnoredEntries(File packageFolder) {
+        deleteHashIgnoredEntries(packageFolder, "");
+    }
+
+    private static void deleteHashIgnoredEntries(File folder, String pathPrefix) {
+        File[] entries = folder.listFiles();
+        if (entries == null) {
+            return;
+        }
+
+        for (File entry : entries) {
+            String relativePath = (pathPrefix.isEmpty() ? "" : (pathPrefix + "/")) + entry.getName();
+            boolean isDirectory = entry.isDirectory();
+            boolean isIgnored = isHashIgnored(relativePath) || (isDirectory && isHashIgnored(relativePath + "/"));
+            boolean isSignatureFile = !isDirectory && relativePath.equals(SIGNATURE_FILE_RELATIVE_PATH);
+            if (isIgnored && !isSignatureFile) {
+                CodePushUtils.log("Deleting an entry the package hash ignores: " + relativePath);
+                FileUtils.deleteFileOrFolderSilently(entry);
+            } else if (isDirectory) {
+                deleteHashIgnoredEntries(entry, relativePath);
+            }
         }
     }
 
@@ -159,26 +236,24 @@ public class CodePushUpdateUtils {
         }
     }
 
-    // Hashing algorithm:
-    // 1. Recursively generate a sorted array of format <relativeFilePath>: <sha256FileHash>
-    // 2. JSON stringify the array
-    // 3. SHA256-hash the result
-    public static void verifyFolderHash(String folderPath, String expectedHash) {
-        CodePushUtils.log("Verifying hash for folder path: " + folderPath);
+    public static String computeFolderHash(String folderPath) {
+        CodePushUtils.log("Computing hash for folder path: " + folderPath);
         ArrayList<String> updateContentsManifest = new ArrayList<>();
         addContentsOfFolderToManifest(folderPath, "", updateContentsManifest);
-        //sort manifest strings to make sure, that they are completely equal with manifest strings has been generated in cli!
         Collections.sort(updateContentsManifest);
         JSONArray updateContentsJSONArray = new JSONArray();
         for (String manifestEntry : updateContentsManifest) {
             updateContentsJSONArray.put(manifestEntry);
         }
 
-        // The JSON serialization turns path separators into "\/", e.g. "CodePush\/assets\/image.png"
         String updateContentsManifestString = updateContentsJSONArray.toString().replace("\\/", "/");
         CodePushUtils.log("Manifest string: " + updateContentsManifestString);
 
-        String updateContentsManifestHash = computeHash(new ByteArrayInputStream(updateContentsManifestString.getBytes()));
+        return computeHash(new ByteArrayInputStream(updateContentsManifestString.getBytes()));
+    }
+
+    public static void verifyFolderHash(String folderPath, String expectedHash) {
+        String updateContentsManifestHash = computeFolderHash(folderPath);
 
         CodePushUtils.log("Expected hash: " + expectedHash + ", actual hash: " + updateContentsManifestHash);
         if (!expectedHash.equals(updateContentsManifestHash)) {
@@ -188,88 +263,10 @@ public class CodePushUpdateUtils {
         CodePushUtils.log("The update contents succeeded the data integrity check.");
     }
 
-    public static Map<String, Object> verifyAndDecodeJWT(String jwt, PublicKey publicKey) {
-        try {
-            SignedJWT signedJWT = SignedJWT.parse(jwt);
-            JWSVerifier verifier = new RSASSAVerifier((RSAPublicKey) publicKey);
-            if (signedJWT.verify(verifier)) {
-                Map<String, Object> claims = signedJWT.getJWTClaimsSet().getClaims();
-                CodePushUtils.log("JWT verification succeeded, payload content: " + claims.toString());
-                return claims;
-            }
-            return null;
-        } catch (Exception ex) {
-            CodePushUtils.log(ex.getMessage());
-            CodePushUtils.log(ex.getStackTrace().toString());
-            return null;
-        }
-    }
-
-    public static PublicKey parsePublicKey(String stringPublicKey) {
-        try {
-            //remove unnecessary "begin/end public key" entries from string
-            stringPublicKey = stringPublicKey
-                    .replace("-----BEGIN PUBLIC KEY-----", "")
-                    .replace("-----END PUBLIC KEY-----", "")
-                    .replace(NEW_LINE, "");
-            byte[] byteKey = Base64.decode(stringPublicKey.getBytes(), Base64.DEFAULT);
-            X509EncodedKeySpec X509Key = new X509EncodedKeySpec(byteKey);
-            KeyFactory kf = KeyFactory.getInstance("RSA");
-
-            return kf.generatePublic(X509Key);
-        } catch (Exception e) {
-            CodePushUtils.log(e.getMessage());
-            CodePushUtils.log(e.getStackTrace().toString());
-            return null;
-        }
-    }
-
     public static String getSignatureFilePath(String updateFolderPath) {
         return CodePushUtils.appendPathComponent(
                 CodePushUtils.appendPathComponent(updateFolderPath, CodePushConstants.CODE_PUSH_FOLDER_PREFIX),
                 CodePushConstants.BUNDLE_JWT_FILE
         );
-    }
-
-    public static String getSignature(String folderPath) {
-        final String signatureFilePath = getSignatureFilePath(folderPath);
-
-        try {
-            return FileUtils.readFileToString(signatureFilePath);
-        } catch (IOException e) {
-            CodePushUtils.log(e.getMessage());
-            CodePushUtils.log(e.getStackTrace().toString());
-            return null;
-        }
-    }
-
-    public static void verifyUpdateSignature(String folderPath, String packageHash, String stringPublicKey) throws CodePushInvalidUpdateException {
-        CodePushUtils.log("Verifying signature for folder path: " + folderPath);
-
-        final PublicKey publicKey = parsePublicKey(stringPublicKey);
-        if (publicKey == null) {
-            throw new CodePushInvalidUpdateException("The update could not be verified because no public key was found.");
-        }
-
-        final String signature = getSignature(folderPath);
-        if (signature == null) {
-            throw new CodePushInvalidUpdateException("The update could not be verified because no signature was found.");
-        }
-
-        final Map<String, Object> claims = verifyAndDecodeJWT(signature, publicKey);
-        if (claims == null) {
-            throw new CodePushInvalidUpdateException("The update could not be verified because it was not signed by a trusted party.");
-        }
-
-        final String contentHash = (String) claims.get("contentHash");
-        if (contentHash == null) {
-            throw new CodePushInvalidUpdateException("The update could not be verified because the signature did not specify a content hash.");
-        }
-
-        if (!contentHash.equals(packageHash)) {
-            throw new CodePushInvalidUpdateException("The update contents failed the code signing check.");
-        }
-
-        CodePushUtils.log("The update contents succeeded the code signing check.");
     }
 }

@@ -95,6 +95,20 @@
 
 @end
 
+@interface CodePushReleaseVerifier : NSObject
+
+@property (readonly) BOOL verificationEnabled;
+@property (readonly) BOOL canVerify;
+@property (readonly, copy) NSString *unverifiableReason;
+
++ (instancetype)verifierWithInfoDictionary:(NSDictionary *)infoDictionary;
+
+- (BOOL)verifyReleaseInFolder:(NSString *)folderPath
+                  contentHash:(NSString *)contentHash
+                        error:(NSError **)error;
+
+@end
+
 @interface CodePushConfig : NSObject
 
 @property (copy) NSString *appVersion;
@@ -103,6 +117,7 @@
 @property (copy) NSString *deploymentKey;
 @property (copy) NSString *serverURL;
 @property (copy) NSString *publicKey;
+@property (readonly) CodePushReleaseVerifier *releaseVerifier;
 
 + (instancetype)current;
 
@@ -132,15 +147,40 @@ failCallback:(void (^)(NSError *err))failCallback;
 @interface CodePushErrorUtils : NSObject
 
 + (NSError *)errorWithMessage:(NSString *)errorMessage;
++ (NSError *)unrecordedInvalidUpdateErrorWithMessage:(NSString *)errorMessage;
++ (NSError *)signatureRejectedErrorWithMessage:(NSString *)errorMessage;
++ (NSError *)transientErrorWithMessage:(NSString *)errorMessage;
 + (BOOL)isCodePushError:(NSError *)error;
++ (BOOL)isRecordedInvalidUpdateError:(NSError *)error;
++ (BOOL)isInvalidUpdateError:(NSError *)error;
++ (BOOL)isSignatureRejectedError:(NSError *)error;
 
 @end
 
+typedef NS_ENUM(NSInteger, CodePushRollbackOutcome) {
+    CodePushRollbackOutcomeNone,
+    CodePushRollbackOutcomeCollapsed,
+    CodePushRollbackOutcomeRolledBack,
+    CodePushRollbackOutcomeStatusWriteFailed
+};
+
 @interface CodePushPackage : NSObject
+
++ (NSRecursiveLock *)updateLock;
++ (dispatch_queue_t)updateQueue;
++ (void)scheduleStagingSweep;
++ (void)disableUpdatesForProcess;
++ (BOOL)updatesDisabledForProcess;
++ (void)setLoadedPackageHash:(NSString *)packageHash;
++ (BOOL)removeCodePushRoot;
++ (NSString *)bundleFilePathInPackageFolder:(NSString *)packageFolderPath
+                                   metadata:(NSDictionary *)metadata;
++ (BOOL)writeData:(NSData *)data
+  toNewFileAtPath:(NSString *)filePath
+            error:(NSError **)error;
 
 + (void)downloadPackage:(NSDictionary *)updatePackage
  expectedBundleFileName:(NSString *)expectedBundleFileName
-              publicKey:(NSString *)publicKey
          operationQueue:(dispatch_queue_t)operationQueue
        progressCallback:(void (^)(long long, long long))progressCallback
            doneCallback:(void (^)())doneCallback
@@ -158,10 +198,13 @@ failCallback:(void (^)(NSError *err))failCallback;
 + (NSString *)getPackageFolderPath:(NSString *)packageHash;
 
 + (BOOL)installPackage:(NSDictionary *)updatePackage
-   removePendingUpdate:(BOOL)removePendingUpdate
+      currentIsPending:(BOOL)currentIsPending
+ obsoletePackageHashes:(NSArray<NSString *> **)obsoletePackageHashes
                  error:(NSError **)error;
 
-+ (void)rollbackPackage;
++ (void)removePackageFoldersNamed:(NSArray<NSString *> *)packageHashes;
+
++ (CodePushRollbackOutcome)rollbackPackageReturningObsoleteHash:(NSString **)obsoletePackageHash;
 
 // The below methods are only used during tests.
 + (void)clearUpdates;
@@ -199,23 +242,22 @@ failCallback:(void (^)(NSError *err))failCallback;
 
 + (BOOL)isHashIgnoredFor:(NSString *) relativePath;
 
++ (BOOL)isValidPackageHash:(id)packageHash;
+
++ (NSString *)computeFolderHash:(NSString *)folderPath
+                          error:(NSError **)error;
+
++ (NSString *)computeHashForFileAtPath:(NSString *)filePath
+                                 error:(NSError **)error;
+
++ (BOOL)removeHashIgnoredEntriesInFolder:(NSString *)folderPath
+                                   error:(NSError **)error;
+
 + (BOOL)verifyFolderHash:(NSString *)finalUpdateFolder
                    expectedHash:(NSString *)expectedHash
                           error:(NSError **)error;
 
-// remove BEGIN / END tags and line breaks from public key string
-+ (NSString *)getKeyValueFromPublicKeyString:(NSString *)publicKeyString;
-
 + (NSString *)getSignatureFilePath:(NSString *)updateFolderPath;
-
-+ (NSDictionary *) verifyAndDecodeJWT:(NSString *) jwt
-               withPublicKey:(NSString *)publicKey
-                       error:(NSError **)error;
-
-+ (BOOL)verifyUpdateSignatureFor:(NSString *)updateFolderPath
-                    expectedHash:(NSString *)newUpdateHash
-                   withPublicKey:(NSString *)publicKeyString
-                           error:(NSError **)error;
 
 @end
 

@@ -35,10 +35,12 @@ static NSString * const PublicKeyKey = @"publicKey";
     NSString *buildVersion = [infoDictionary objectForKey:(NSString *)kCFBundleVersionKey];
     NSString *deploymentKey = [infoDictionary objectForKey:@"CodePushDeploymentKey"] ?: [infoDictionary objectForKey:@"AetherDeploymentKey"];
     NSString *serverURL = [infoDictionary objectForKey:@"CodePushServerURL"] ?: [infoDictionary objectForKey:@"AetherServerURL"];
-    NSString *publicKey = [infoDictionary objectForKey:@"CodePushPublicKey"] ?: [infoDictionary objectForKey:@"AetherPublicKey"];
+    NSString *publicKey = [self legacyPublicKeyFromInfoDictionary:infoDictionary];
+    _releaseVerifier = [CodePushReleaseVerifier verifierWithInfoDictionary:infoDictionary];
 
     NSUserDefaults *userDefaults = [NSUserDefaults standardUserDefaults];
-    NSString *clientUniqueId = [userDefaults stringForKey:ClientUniqueIDConfigKey];
+    id storedClientUniqueId = [userDefaults objectForKey:ClientUniqueIDConfigKey];
+    NSString *clientUniqueId = [storedClientUniqueId isKindOfClass:[NSString class]] && [storedClientUniqueId length] > 0 ? storedClientUniqueId : nil;
     if (clientUniqueId == nil) {
         clientUniqueId = [[[UIDevice currentDevice] identifierForVendor] UUIDString];
         [userDefaults setObject:clientUniqueId forKey:ClientUniqueIDConfigKey];
@@ -59,6 +61,22 @@ static NSString * const PublicKeyKey = @"publicKey";
     if (publicKey) [_configDictionary setObject:publicKey forKey:PublicKeyKey];
 
     return self;
+}
+
+- (NSString *)legacyPublicKeyFromInfoDictionary:(NSDictionary *)infoDictionary
+{
+    NSString *emptyPublicKey = nil;
+    for (NSString *entryName in @[@"CodePushPublicKey", @"AetherPublicKey"]) {
+        id entryValue = [infoDictionary objectForKey:entryName];
+        if (![entryValue isKindOfClass:[NSString class]]) {
+            continue;
+        }
+        if ([entryValue length] > 0) {
+            return entryValue;
+        }
+        emptyPublicKey = emptyPublicKey ?: entryValue;
+    }
+    return emptyPublicKey;
 }
 
 - (NSString *)appVersion

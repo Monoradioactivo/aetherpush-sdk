@@ -32,8 +32,6 @@ import com.facebook.react.modules.debug.interfaces.DeveloperSettings;
 import com.facebook.react.runtime.ReactHostDelegate;
 import com.facebook.react.runtime.ReactHostImpl;
 
-import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -44,7 +42,9 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 // Shared implementation for both architectures. The per-architecture
 // CodePushNativeModule subclasses (src/newarch and src/oldarch) delegate to this.
@@ -75,11 +75,10 @@ public class CodePushNativeModuleImpl {
         mTelemetryManager = codePushTelemetryManager;
         mUpdateManager = codePushUpdateManager;
 
-        // Initialize module state while we have a reference to the current context.
         mBinaryContentsHash = CodePushUpdateUtils.getHashForBinaryContents(reactContext, mCodePush.isDebugMode());
 
         SharedPreferences preferences = codePush.getContext().getSharedPreferences(CodePushConstants.CODE_PUSH_PREFERENCES, 0);
-        mClientUniqueId = preferences.getString(CodePushConstants.CLIENT_UNIQUE_ID_KEY, null);
+        mClientUniqueId = CodePushUtils.getPreferenceString(preferences, CodePushConstants.CLIENT_UNIQUE_ID_KEY);
         if (mClientUniqueId == null) {
             mClientUniqueId = UUID.randomUUID().toString();
             preferences.edit().putString(CodePushConstants.CLIENT_UNIQUE_ID_KEY, mClientUniqueId).apply();
@@ -421,64 +420,29 @@ public class CodePushNativeModuleImpl {
         AsyncTask<Void, Void, Void> asyncTask = new AsyncTask<Void, Void, Void>() {
             @Override
             protected Void doInBackground(Void... params) {
+                JSONObject mutableUpdatePackage = null;
+                long storageEpoch = CodePushProcessState.currentStorageEpoch();
                 try {
-                    JSONObject mutableUpdatePackage = CodePushUtils.convertReadableToJsonObject(updatePackage);
+                    mutableUpdatePackage = CodePushUtils.convertReadableToJsonObject(updatePackage);
+                    Object packageHash = mutableUpdatePackage.opt(CodePushConstants.PACKAGE_HASH_KEY);
+                    if (!(packageHash instanceof String) || !CodePushUpdateUtils.isValidPackageHash((String) packageHash)) {
+                        throw new CodePushInvalidUpdateException("Update is invalid - the package hash is not 64 lowercase hexadecimal characters.", false);
+                    }
+                    if (CodePushProcessState.isUpdateStorageUnavailable()) {
+                        throw new CodePushUnknownException("Stored updates could not be cleared at launch, so downloads are disabled until the next launch.");
+                    }
+
+                    CodePushKeyConfiguration keyConfiguration = mCodePush.getKeyConfiguration();
+                    String unverifiableReason = keyConfiguration.getUnverifiableReason();
+                    if (unverifiableReason != null) {
+                        throw new CodePushSignatureRejectedException(unverifiableReason);
+                    }
+
                     CodePushUtils.setJSONValueForKey(mutableUpdatePackage, CodePushConstants.BINARY_MODIFIED_TIME_KEY, "" + mCodePush.getBinaryResourcesModifiedTime());
-                    mUpdateManager.downloadPackage(mutableUpdatePackage, mCodePush.getAssetsBundleFileName(), new DownloadProgressCallback() {
-                        private boolean hasScheduledNextFrame = false;
-                        private DownloadProgress latestDownloadProgress = null;
-
-                        @Override
-                        public void call(DownloadProgress downloadProgress) {
-                            if (!notifyProgress) {
-                                return;
-                            }
-
-                            latestDownloadProgress = downloadProgress;
-                            // If the download is completed, synchronously send the last event.
-                            if (latestDownloadProgress.isCompleted()) {
-                                dispatchDownloadProgressEvent();
-                                return;
-                            }
-
-                            if (hasScheduledNextFrame) {
-                                return;
-                            }
-
-                            hasScheduledNextFrame = true;
-                            mReactApplicationContext.runOnUiQueueThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    ReactChoreographer.getInstance().postFrameCallback(ReactChoreographer.CallbackType.TIMERS_EVENTS, new Choreographer.FrameCallback() {
-                                        @Override
-                                        public void doFrame(long frameTimeNanos) {
-                                            if (!latestDownloadProgress.isCompleted()) {
-                                                dispatchDownloadProgressEvent();
-                                            }
-
-                                            hasScheduledNextFrame = false;
-                                        }
-                                    });
-                                }
-                            });
-                        }
-
-                        public void dispatchDownloadProgressEvent() {
-                            mReactApplicationContext
-                                    .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
-                                    .emit(CodePushConstants.DOWNLOAD_PROGRESS_EVENT_NAME, latestDownloadProgress.createWritableMap());
-                        }
-                    }, mCodePush.getPublicKey());
-
-                    JSONObject newPackage = mUpdateManager.getPackage(CodePushUtils.tryGetString(updatePackage, CodePushConstants.PACKAGE_HASH_KEY));
-                    promise.resolve(CodePushUtils.convertJsonObjectToWritable(newPackage));
-                } catch (CodePushInvalidUpdateException e) {
-                    CodePushUtils.log(e);
-                    mSettingsManager.saveFailedUpdate(CodePushUtils.convertReadableToJsonObject(updatePackage));
-                    promise.reject(e);
-                } catch (IOException | CodePushUnknownException e) {
-                    CodePushUtils.log(e);
-                    promise.reject(e);
+                    CodePushStagedDownload download = mUpdateManager.downloadToStaging(mutableUpdatePackage, storageEpoch, createDownloadProgressCallback(notifyProgress));
+                    finishDownloadOnSerialExecutor(download, mutableUpdatePackage, keyConfiguration, promise);
+                } catch (Throwable e) {
+                    settleFailedDownload(e, mutableUpdatePackage, storageEpoch, promise);
                 }
 
                 return null;
@@ -486,6 +450,157 @@ public class CodePushNativeModuleImpl {
         };
 
         asyncTask.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+    }
+
+    private void finishDownloadOnSerialExecutor(final CodePushStagedDownload download, final JSONObject updatePackage,
+                                                final CodePushKeyConfiguration keyConfiguration, final Promise promise) {
+        final String expectedBundleFileName = mCodePush.getAssetsBundleFileName();
+        Runnable buildAndCommit = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    JSONObject newPackage = mUpdateManager.buildAndCommitPackage(download, updatePackage, expectedBundleFileName, keyConfiguration);
+                    resolveSafely(promise, CodePushUtils.convertJsonObjectToWritable(newPackage));
+                } catch (Throwable e) {
+                    settleFailedDownload(e, updatePackage, download.getStorageEpoch(), promise);
+                } finally {
+                    mUpdateManager.discardStagedDownload(download);
+                }
+            }
+        };
+
+        try {
+            CodePushProcessState.SERIAL_EXECUTOR.execute(buildAndCommit);
+        } catch (RuntimeException e) {
+            mUpdateManager.discardStagedDownload(download);
+            throw e;
+        }
+    }
+
+    private DownloadProgressCallback createDownloadProgressCallback(final boolean notifyProgress) {
+        return new DownloadProgressCallback() {
+            private boolean hasScheduledNextFrame = false;
+            private DownloadProgress latestDownloadProgress = null;
+
+            @Override
+            public void call(DownloadProgress downloadProgress) {
+                if (!notifyProgress) {
+                    return;
+                }
+
+                latestDownloadProgress = downloadProgress;
+                if (latestDownloadProgress.isCompleted()) {
+                    dispatchDownloadProgressEvent();
+                    return;
+                }
+
+                if (hasScheduledNextFrame) {
+                    return;
+                }
+
+                hasScheduledNextFrame = true;
+                try {
+                    mReactApplicationContext.runOnUiQueueThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                ReactChoreographer.getInstance().postFrameCallback(ReactChoreographer.CallbackType.TIMERS_EVENTS, new Choreographer.FrameCallback() {
+                                    @Override
+                                    public void doFrame(long frameTimeNanos) {
+                                        if (!latestDownloadProgress.isCompleted()) {
+                                            dispatchDownloadProgressEvent();
+                                        }
+
+                                        hasScheduledNextFrame = false;
+                                    }
+                                });
+                            } catch (Throwable e) {
+                                hasScheduledNextFrame = false;
+                                CodePushUtils.log("Unable to schedule a download progress event: " + e.getMessage());
+                            }
+                        }
+                    });
+                } catch (Throwable e) {
+                    hasScheduledNextFrame = false;
+                    CodePushUtils.log("Unable to schedule a download progress event: " + e.getMessage());
+                }
+            }
+
+            private void dispatchDownloadProgressEvent() {
+                try {
+                    mReactApplicationContext
+                            .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
+                            .emit(CodePushConstants.DOWNLOAD_PROGRESS_EVENT_NAME, latestDownloadProgress.createWritableMap());
+                } catch (Throwable e) {
+                    CodePushUtils.log("Unable to send a download progress event: " + e.getMessage());
+                }
+            }
+        };
+    }
+
+    private enum FailedUpdateRecording { NEWLY_RECORDED, ALREADY_RECORDED, NOT_RECORDED }
+
+    private void settleFailedDownload(Throwable error, JSONObject failedPackage, long storageEpoch, Promise promise) {
+        CodePushUtils.log(error);
+        boolean isSignatureRejection = error instanceof CodePushSignatureRejectedException;
+        boolean isInvalidUpdate = error instanceof CodePushInvalidUpdateException;
+        if (!isSignatureRejection && !(isInvalidUpdate && ((CodePushInvalidUpdateException) error).isRecordedAsFailedUpdate())) {
+            if (isInvalidUpdate) {
+                rejectSafely(promise, CodePushConstants.INVALID_UPDATE_ERROR_CODE, error.getMessage());
+            } else {
+                rejectTransiently(promise, error);
+            }
+            return;
+        }
+
+        FailedUpdateRecording recording = recordFailedUpdate(failedPackage, storageEpoch);
+        if (recording == FailedUpdateRecording.NOT_RECORDED) {
+            rejectTransiently(promise, new CodePushUnknownException("The failed update was not recorded because the update storage changed during the download.", error));
+        } else if (isSignatureRejection && recording == FailedUpdateRecording.NEWLY_RECORDED) {
+            rejectSafely(promise, CodePushConstants.SIGNATURE_REJECTED_ERROR_CODE, error.getMessage());
+        } else {
+            rejectSafely(promise, CodePushConstants.INVALID_UPDATE_ERROR_CODE, error.getMessage());
+        }
+    }
+
+    private FailedUpdateRecording recordFailedUpdate(JSONObject failedPackage, long storageEpoch) {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            if (storageEpoch != CodePushProcessState.currentStorageEpoch()) {
+                return FailedUpdateRecording.NOT_RECORDED;
+            }
+            return mSettingsManager.saveFailedUpdate(failedPackage) ? FailedUpdateRecording.NEWLY_RECORDED : FailedUpdateRecording.ALREADY_RECORDED;
+        } catch (Throwable e) {
+            CodePushUtils.log("Unable to record the failed update: " + e.getMessage());
+            return FailedUpdateRecording.NOT_RECORDED;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static void rejectTransiently(Promise promise, Throwable error) {
+        try {
+            promise.reject(error);
+        } catch (Throwable e) {
+            CodePushUtils.log("Unable to reject the download promise: " + e.getMessage());
+        }
+    }
+
+    private static void resolveSafely(Promise promise, Object value) {
+        try {
+            promise.resolve(value);
+        } catch (Throwable e) {
+            CodePushUtils.log("Unable to resolve the download promise: " + e.getMessage());
+        }
+    }
+
+    private static void rejectSafely(Promise promise, String code, String message) {
+        try {
+            promise.reject(code, message);
+        } catch (Throwable e) {
+            CodePushUtils.log("Unable to reject the download promise: " + e.getMessage());
+        }
     }
 
     public void getConfiguration(Promise promise) {
@@ -582,18 +697,14 @@ public class CodePushNativeModuleImpl {
                 try {
                     if (mCodePush.needToReportRollback()) {
                         mCodePush.setNeedToReportRollback(false);
-                        JSONArray failedUpdates = mSettingsManager.getFailedUpdates();
-                        if (failedUpdates != null && failedUpdates.length() > 0) {
-                            try {
-                                JSONObject lastFailedPackageJSON = failedUpdates.getJSONObject(failedUpdates.length() - 1);
-                                WritableMap lastFailedPackage = CodePushUtils.convertJsonObjectToWritable(lastFailedPackageJSON);
-                                WritableMap failedStatusReport = mTelemetryManager.getRollbackReport(lastFailedPackage);
-                                if (failedStatusReport != null) {
-                                    promise.resolve(failedStatusReport);
-                                    return null;
-                                }
-                            } catch (JSONException e) {
-                                throw new CodePushUnknownException("Unable to read failed updates information stored in SharedPreferences.", e);
+                        JSONObject rolledBackPackageJSON = mSettingsManager.getRollbackReport();
+                        if (rolledBackPackageJSON != null) {
+                            WritableMap rolledBackPackage = CodePushUtils.convertJsonObjectToWritable(rolledBackPackageJSON);
+                            WritableMap failedStatusReport = mTelemetryManager.getRollbackReport(rolledBackPackage);
+                            mSettingsManager.removeRollbackReport();
+                            if (failedStatusReport != null) {
+                                promise.resolve(failedStatusReport);
+                                return null;
                             }
                         }
                     } else if (mCodePush.didUpdate()) {
@@ -636,29 +747,50 @@ public class CodePushNativeModuleImpl {
             @Override
             protected Void doInBackground(Void... params) {
                 try {
-                    mUpdateManager.installPackage(CodePushUtils.convertReadableToJsonObject(updatePackage), mSettingsManager.isPendingUpdate(null));
+                    if (CodePushProcessState.isUpdateStorageUnavailable()) {
+                        throw new CodePushUnknownException("Stored updates could not be cleared at launch, so installs are disabled until the next launch.");
+                    }
 
                     String pendingHash = CodePushUtils.tryGetString(updatePackage, CodePushConstants.PACKAGE_HASH_KEY);
-                    if (pendingHash == null) {
-                        throw new CodePushUnknownException("Update package to be installed has no hash.");
-                    } else {
-                        mSettingsManager.savePendingUpdate(pendingHash, /* isLoading */false);
+                    if (!CodePushUpdateUtils.isValidPackageHash(pendingHash)) {
+                        throw new CodePushUnknownException("Update package to be installed has no valid hash.");
+                    }
+
+                    ReentrantLock lock = CodePushProcessState.LOCK;
+                    lock.lock();
+                    try {
+                        JSONObject replacedPendingUpdate = mSettingsManager.getPendingUpdate();
+                        boolean hasUnloadedPendingUpdate = mSettingsManager.isPendingUpdate(null);
+                        String replacedPendingHash = null;
+                        if (hasUnloadedPendingUpdate) {
+                            String unloadedPendingHash = replacedPendingUpdate.optString(CodePushConstants.PENDING_UPDATE_HASH_KEY);
+                            if (unloadedPendingHash.equals(mUpdateManager.getCurrentPackageHash())) {
+                                replacedPendingHash = unloadedPendingHash;
+                            }
+                        }
+                        if (!mSettingsManager.savePendingUpdate(pendingHash, false, replacedPendingHash)) {
+                            mSettingsManager.restorePendingUpdate(replacedPendingUpdate);
+                            throw new CodePushUnknownException("Unable to save the pending update record.");
+                        }
+                        Set<String> releasedPackageHashes;
+                        try {
+                            releasedPackageHashes = mUpdateManager.installPackage(pendingHash, hasUnloadedPendingUpdate);
+                        } catch (RuntimeException e) {
+                            mSettingsManager.restorePendingUpdate(replacedPendingUpdate);
+                            throw e;
+                        }
+                        mUpdateManager.removePackageFolders(releasedPackageHashes);
+                    } finally {
+                        lock.unlock();
                     }
 
                     if (installMode == CodePushInstallMode.ON_NEXT_RESUME.getValue() ||
-                        // We also add the resume listener if the installMode is IMMEDIATE, because
-                        // if the current activity is backgrounded, we want to reload the bundle when
-                        // it comes back into the foreground.
                         installMode == CodePushInstallMode.IMMEDIATE.getValue() ||
                         installMode == CodePushInstallMode.ON_NEXT_SUSPEND.getValue()) {
 
-                        // Store the minimum duration on the native module as an instance
-                        // variable instead of relying on a closure below, so that any
-                        // subsequent resume-based installs could override it.
                         CodePushNativeModuleImpl.this.mMinimumBackgroundDuration = minimumBackgroundDuration;
 
                         if (mLifecycleEventListener == null) {
-                            // Ensure we do not add the listener twice.
                             mLifecycleEventListener = new LifecycleEventListener() {
                                 private Date lastPausedDate = null;
                                 private Handler appSuspendHandler = new Handler(Looper.getMainLooper());
@@ -673,8 +805,6 @@ public class CodePushNativeModuleImpl {
                                 @Override
                                 public void onHostResume() {
                                     appSuspendHandler.removeCallbacks(loadBundleRunnable);
-                                    // As of RN 36, the resume handler fires immediately if the app is in
-                                    // the foreground, so explicitly wait for it to be backgrounded first
                                     if (lastPausedDate != null) {
                                         long durationInBackground = (new Date().getTime() - lastPausedDate.getTime()) / 1000;
                                         if (installMode == CodePushInstallMode.IMMEDIATE.getValue()
@@ -687,8 +817,6 @@ public class CodePushNativeModuleImpl {
 
                                 @Override
                                 public void onHostPause() {
-                                    // Save the current time so that when the app is later
-                                    // resumed, we can detect how long it was in the background.
                                     lastPausedDate = new Date();
 
                                     if (installMode == CodePushInstallMode.ON_NEXT_SUSPEND.getValue() && mSettingsManager.isPendingUpdate(null)) {
@@ -765,8 +893,17 @@ public class CodePushNativeModuleImpl {
     }
 
     public void notifyApplicationReady(Promise promise) {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
         try {
-            mSettingsManager.removePendingUpdate();
+            if (!CodePushProcessState.isUpdateStorageUnavailable()) {
+                mSettingsManager.removePendingUpdate();
+            }
+        } finally {
+            lock.unlock();
+        }
+
+        try {
             promise.resolve("");
         } catch(CodePushUnknownException e) {
             CodePushUtils.log(e);

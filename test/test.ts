@@ -679,6 +679,21 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                             ServerUtil.TestMessage.DOWNLOAD_ERROR])
                             .then(() => { done(); }, (e) => { done(e); });
                     });
+
+                ["chain.zip", "deep.zip", "bundle-first.zip", "direct.zip"].forEach((fixture: string) => {
+                    TestBuilder.it("remotePackage.download.symlinkZip." + fixture, false,
+                        (done: Mocha.Done) => {
+                            ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+                            ServerUtil.updatePackagePath = path.join(TestConfig.templatePath, "..", "fixtures", "symlink-zips", fixture);
+
+                            projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+
+                            ServerUtil.expectTestMessages([
+                                ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                new ServerUtil.AppMessage(ServerUtil.TestMessage.DOWNLOAD_ERROR, ["CodePushInvalidUpdate"])])
+                                .then(() => { done(); }, (e) => { done(e); });
+                        });
+                });
             }, ScenarioDownloadUpdate);
 
         TestBuilder.describe("#localPackage.install",

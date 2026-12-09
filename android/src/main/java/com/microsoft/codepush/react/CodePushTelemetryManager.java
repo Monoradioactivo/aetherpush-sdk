@@ -55,7 +55,7 @@ public class CodePushTelemetryManager {
     }
 
     public WritableMap getRetryStatusReport() {
-        String retryStatusReportString = mSettings.getString(RETRY_DEPLOYMENT_REPORT_KEY, null);
+        String retryStatusReportString = CodePushUtils.getPreferenceString(mSettings, RETRY_DEPLOYMENT_REPORT_KEY);
         if (retryStatusReportString != null) {
             clearRetryStatusReport();
             try {
@@ -153,7 +153,7 @@ public class CodePushTelemetryManager {
     }
 
     private String getPreviousStatusReportIdentifier() {
-        return mSettings.getString(LAST_DEPLOYMENT_REPORT_KEY, null);
+        return CodePushUtils.getPreferenceString(mSettings, LAST_DEPLOYMENT_REPORT_KEY);
     }
 
     private String getVersionLabelFromStatusReportIdentifier(String statusReportIdentifier) {

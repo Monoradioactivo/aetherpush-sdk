@@ -1,6 +1,5 @@
 #import "CodePush.h"
 #include <CommonCrypto/CommonDigest.h>
-#import "JWT.h"
 
 @implementation CodePushUpdateUtils
 
@@ -23,6 +22,108 @@ NSString * const IgnoreCodePushMetadata = @".codepushrelease";
     || [relativePath hasSuffix:[NSString stringWithFormat:@"/%@", IgnoreDSStore]]
     || [relativePath isEqualToString:IgnoreCodePushMetadata]
     || [relativePath hasSuffix:[NSString stringWithFormat:@"/%@", IgnoreCodePushMetadata]];
+}
+
++ (BOOL)isValidPackageHash:(id)packageHash
+{
+    if (![packageHash isKindOfClass:[NSString class]] || [packageHash length] != CC_SHA256_DIGEST_LENGTH * 2) {
+        return NO;
+    }
+
+    for (NSUInteger index = 0; index < [packageHash length]; index++) {
+        unichar character = [packageHash characterAtIndex:index];
+        if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f'))) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
++ (NSString *)computeFolderHash:(NSString *)folderPath
+                          error:(NSError **)error
+{
+    NSMutableArray *manifest = [NSMutableArray array];
+    if (![self addContentsOfFolderToManifest:folderPath
+                                  pathPrefix:@""
+                                    manifest:manifest
+                                       error:error]) {
+        return nil;
+    }
+
+    CPLog(@"Manifest string: %@", manifest);
+    return [self computeFinalHashFromManifest:manifest error:error];
+}
+
++ (NSString *)computeHashForFileAtPath:(NSString *)filePath
+                                 error:(NSError **)error
+{
+    NSFileHandle *fileHandle = [NSFileHandle fileHandleForReadingFromURL:[NSURL fileURLWithPath:filePath] error:error];
+    if (!fileHandle) {
+        return nil;
+    }
+
+    CC_SHA256_CTX context;
+    CC_SHA256_Init(&context);
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [fileHandle readDataUpToLength:1024 * 1024 error:error];
+            if (!chunk) {
+                [fileHandle closeAndReturnError:nil];
+                return nil;
+            }
+            if (chunk.length == 0) {
+                break;
+            }
+            CC_SHA256_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+        }
+    }
+    [fileHandle closeAndReturnError:nil];
+
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &context);
+    NSMutableString *fileHash = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (int index = 0; index < CC_SHA256_DIGEST_LENGTH; index++) {
+        [fileHash appendFormat:@"%02x", digest[index]];
+    }
+    return fileHash;
+}
+
++ (BOOL)removeHashIgnoredEntriesInFolder:(NSString *)folderPath
+                                   error:(NSError **)error
+{
+    return [self removeHashIgnoredEntriesInFolder:folderPath pathPrefix:@"" error:error];
+}
+
++ (BOOL)removeHashIgnoredEntriesInFolder:(NSString *)folderPath
+                              pathPrefix:(NSString *)pathPrefix
+                                   error:(NSError **)error
+{
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSArray *folderFiles = [fileManager contentsOfDirectoryAtPath:folderPath error:error];
+    if (!folderFiles) {
+        return NO;
+    }
+
+    NSString *signatureRelativePath = [ManifestFolderPrefix stringByAppendingPathComponent:BundleJWTFile];
+    for (NSString *fileName in folderFiles) {
+        NSString *fullFilePath = [folderPath stringByAppendingPathComponent:fileName];
+        NSString *relativePath = [pathPrefix stringByAppendingPathComponent:fileName];
+        NSString *fileType = [[fileManager attributesOfItemAtPath:fullFilePath error:nil] fileType];
+
+        if ([self isHashIgnoredFor:relativePath]) {
+            if ([relativePath isEqualToString:signatureRelativePath] && [fileType isEqualToString:NSFileTypeRegular]) {
+                continue;
+            }
+            if (![fileManager removeItemAtPath:fullFilePath error:error]) {
+                return NO;
+            }
+        } else if ([fileType isEqualToString:NSFileTypeDirectory]) {
+            if (![self removeHashIgnoredEntriesInFolder:fullFilePath pathPrefix:relativePath error:error]) {
+                return NO;
+            }
+        }
+    }
+    return YES;
 }
 
 + (BOOL)addContentsOfFolderToManifest:(NSString *)folderPath
@@ -198,26 +299,21 @@ NSString * const IgnoreCodePushMetadata = @".codepushrelease";
 + (NSString *)getHashForBinaryContents:(NSURL *)binaryBundleUrl
                                  error:(NSError **)error
 {
-    // Get the cached hash from user preferences if it exists.
     NSString *binaryModifiedDate = [self modifiedDateStringOfFileAtURL:binaryBundleUrl];
     NSUserDefaults *preferences = [NSUserDefaults standardUserDefaults];
-    NSMutableDictionary *binaryHashDictionary = [preferences objectForKey:BinaryHashKey];
-    NSString *binaryHash = nil;
-    if (binaryHashDictionary != nil) {
-        binaryHash = [binaryHashDictionary objectForKey:binaryModifiedDate];
-        if (binaryHash == nil) {
-            [preferences removeObjectForKey:BinaryHashKey];
-            [preferences synchronize];
-        } else {
-            return binaryHash;
+    id storedBinaryHashes = [preferences objectForKey:BinaryHashKey];
+    if (storedBinaryHashes != nil) {
+        id cachedBinaryHash = [storedBinaryHashes isKindOfClass:[NSDictionary class]] && binaryModifiedDate ? [storedBinaryHashes objectForKey:binaryModifiedDate] : nil;
+        if ([cachedBinaryHash isKindOfClass:[NSString class]]) {
+            return cachedBinaryHash;
         }
+        [preferences removeObjectForKey:BinaryHashKey];
+        [preferences synchronize];
     }
-    
-    binaryHashDictionary = [NSMutableDictionary dictionary];
+
+    NSMutableDictionary *binaryHashDictionary = [NSMutableDictionary dictionary];
     NSMutableArray *manifest = [NSMutableArray array];
-    
-    // If the app is using assets, then add
-    // them to the generated content manifest.
+
     NSString *assetsPath = [CodePush bundleAssetsPath];
     if ([[NSFileManager defaultManager] fileExistsAtPath:assetsPath]) {
         
@@ -233,10 +329,11 @@ NSString * const IgnoreCodePushMetadata = @".codepushrelease";
     [self addFileToManifest:binaryBundleUrl manifest:manifest];
     [self addFileToManifest:[binaryBundleUrl URLByAppendingPathExtension:@"meta"] manifest:manifest];
 
-    binaryHash = [self computeFinalHashFromManifest:manifest error:error];
-    
-    // Cache the hash in user preferences. This assumes that the modified date for the
-    // JS bundle changes every time a new bundle is generated by the packager.
+    NSString *binaryHash = [self computeFinalHashFromManifest:manifest error:error];
+    if (!binaryHash || !binaryModifiedDate) {
+        return binaryHash;
+    }
+
     [binaryHashDictionary setObject:binaryHash forKey:binaryModifiedDate];
     [preferences setObject:binaryHashDictionary forKey:BinaryHashKey];
     [preferences synchronize];
@@ -264,21 +361,8 @@ NSString * const IgnoreCodePushMetadata = @".codepushrelease";
                           error:(NSError **)error
 {
     CPLog(@"Verifying hash for folder path: %@", finalUpdateFolder);
-    
-    NSMutableArray *updateContentsManifest = [NSMutableArray array];
-    BOOL result = [self addContentsOfFolderToManifest:finalUpdateFolder
-                                           pathPrefix:@""
-                                             manifest:updateContentsManifest
-                                                error:error];
-    
-    CPLog(@"Manifest string: %@", updateContentsManifest);
-    
-    if (!result) {
-        return NO;
-    }
 
-    NSString *updateContentsManifestHash = [self computeFinalHashFromManifest:updateContentsManifest
-                                                                        error:error];
+    NSString *updateContentsManifestHash = [self computeFolderHash:finalUpdateFolder error:error];
     if (!updateContentsManifestHash) {
         return NO;
     }
@@ -288,89 +372,9 @@ NSString * const IgnoreCodePushMetadata = @".codepushrelease";
     return [updateContentsManifestHash isEqualToString:expectedHash];
 }
 
-// remove BEGIN / END tags and line breaks from public key string
-+ (NSString *)getKeyValueFromPublicKeyString:(NSString *)publicKeyString
-{
-    publicKeyString = [publicKeyString stringByReplacingOccurrencesOfString:@"-----BEGIN PUBLIC KEY-----\n"
-                                                                 withString:@""];
-    publicKeyString = [publicKeyString stringByReplacingOccurrencesOfString:@"-----END PUBLIC KEY-----"
-                                                                 withString:@""];
-    publicKeyString = [publicKeyString stringByReplacingOccurrencesOfString:@"\n"
-                                                                 withString:@""];
-
-    return publicKeyString;
-}
-
 + (NSString *)getSignatureFilePath:(NSString *)updateFolderPath
 {
     return [NSString stringWithFormat:@"%@/%@/%@", updateFolderPath, ManifestFolderPrefix, BundleJWTFile];
-}
-
-+ (NSString *)getSignatureFor:(NSString *)folderPath
-                        error:(NSError **)error
-{
-    NSString *signatureFilePath = [self getSignatureFilePath:folderPath];
-    if ([[NSFileManager defaultManager] fileExistsAtPath:signatureFilePath]) {
-        return [NSString stringWithContentsOfFile:signatureFilePath encoding:NSUTF8StringEncoding error:error];
-    } else {
-        *error = [CodePushErrorUtils errorWithMessage:[NSString stringWithFormat: @"Cannot find signature at %@", signatureFilePath]];
-        return nil;
-    }
-}
-
-+ (NSDictionary *) verifyAndDecodeJWT:(NSString *)jwt
-     withPublicKey:(NSString *)publicKey
-             error:(NSError **)error
-{
-    id <JWTAlgorithmDataHolderProtocol> verifyDataHolder = [JWTAlgorithmRSFamilyDataHolder new].keyExtractorType([JWTCryptoKeyExtractor publicKeyWithPEMBase64].type).algorithmName(@"RS256").secret(publicKey);
-    
-    JWTCodingBuilder *verifyBuilder = [JWTDecodingBuilder decodeMessage:jwt].addHolder(verifyDataHolder);
-    JWTCodingResultType *verifyResult = verifyBuilder.result;
-    if (verifyResult.successResult) {
-        return verifyResult.successResult.payload;
-    }
-    else {
-        *error = verifyResult.errorResult.error;
-        return nil;
-    }
-}
-
-+ (BOOL)verifyUpdateSignatureFor:(NSString *)folderPath
-                    expectedHash:(NSString *)newUpdateHash
-                   withPublicKey:(NSString *)publicKeyString
-                           error:(NSError **)error
-{
-    NSLog(@"Verifying signature for folder path: %@", folderPath);
-    
-    NSString *publicKey = [self getKeyValueFromPublicKeyString: publicKeyString];
-    
-    NSError *signatureVerificationError;
-    NSString *signature = [self getSignatureFor: folderPath
-                                          error: &signatureVerificationError];
-    if (signatureVerificationError) {
-        CPLog(@"The update could not be verified because no signature was found. %@", signatureVerificationError);
-        *error = signatureVerificationError;
-        return false;
-    }
-    
-    NSError *payloadDecodingError;
-    NSDictionary *envelopedPayload = [self verifyAndDecodeJWT:signature withPublicKey:publicKey error:&payloadDecodingError];
-    if(payloadDecodingError){
-        CPLog(@"The update could not be verified because it was not signed by a trusted party. %@", payloadDecodingError);
-        *error = payloadDecodingError;
-        return false;
-    }
-    
-    CPLog(@"JWT signature verification succeeded, payload content:  %@", envelopedPayload);
-    
-    if(![envelopedPayload objectForKey:@"contentHash"]){
-        CPLog(@"The update could not be verified because the signature did not specify a content hash.");
-        return false;
-    }
-    
-    NSString *contentHash = envelopedPayload[@"contentHash"];
-    
-    return [contentHash isEqualToString:newUpdateHash];
 }
 
 @end

@@ -1,5 +1,6 @@
 package com.microsoft.codepush.react;
 
+import android.content.SharedPreferences;
 import android.util.Log;
 
 import com.facebook.react.bridge.Arguments;
@@ -229,6 +230,11 @@ public class CodePushUtils {
         } catch (NoSuchKeyException e) {
             return null;
         }
+    }
+
+    public static String getPreferenceString(SharedPreferences preferences, String key) {
+        Object value = preferences.getAll().get(key);
+        return value instanceof String ? (String) value : null;
     }
 
     public static void writeJsonToFile(JSONObject json, String filePath) throws IOException {
