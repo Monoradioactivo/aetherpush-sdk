@@ -11,7 +11,9 @@
         "outDir": "bin",
         "removeComments": true
     },
-    "exclude": [
-        "Examples"
+    "include": [
+        "test",
+        "code-push-plugin-testing-framework/typings",
+        "typings"
     ]
 }

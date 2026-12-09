@@ -46,13 +46,11 @@ static NSString *const StatusKey = @"status";
 + (NSDictionary *)getRetryStatusReport
 {
     NSUserDefaults *preferences = [NSUserDefaults standardUserDefaults];
-    NSDictionary *retryStatusReport = [preferences objectForKey:RetryDeploymentReportKey];
+    id retryStatusReport = [preferences objectForKey:RetryDeploymentReportKey];
     if (retryStatusReport) {
         [self clearRetryStatusReport];
-        return retryStatusReport;
-    } else {
-        return nil;
     }
+    return [retryStatusReport isKindOfClass:[NSDictionary class]] ? retryStatusReport : nil;
 }
 
 + (NSDictionary *)getRollbackReport:(NSDictionary *)lastFailedPackage
@@ -151,8 +149,8 @@ static NSString *const StatusKey = @"status";
 + (NSString *)getPreviousStatusReportIdentifier
 {
     NSUserDefaults *preferences = [NSUserDefaults standardUserDefaults];
-    NSString *sentStatusReportIdentifier = [preferences objectForKey:LastDeploymentReportKey];
-    return sentStatusReportIdentifier;
+    id sentStatusReportIdentifier = [preferences objectForKey:LastDeploymentReportKey];
+    return [sentStatusReportIdentifier isKindOfClass:[NSString class]] ? sentStatusReportIdentifier : nil;
 }
 
 + (NSString *)getVersionLabelFromStatusReportIdentifier:(NSString *)statusReportIdentifier

@@ -54,7 +54,7 @@ failCallback:(void (^)(NSError *err))failCallback {
         if (statusCode >= 400) {
             [self.outputFileStream close];
             [connection cancel];
-            NSError *err = [CodePushErrorUtils errorWithMessage:[NSString stringWithFormat: @"Received %ld response from %@", (long)statusCode, self.downloadUrl]];
+            NSError *err = [CodePushErrorUtils transientErrorWithMessage:[NSString stringWithFormat: @"Received %ld response from %@", (long)statusCode, self.downloadUrl]];
             self.failCallback(err);
             return;
         }
@@ -93,13 +93,13 @@ failCallback:(void (^)(NSError *err))failCallback {
 
     self.progressCallback(self.expectedContentLength, self.receivedContentLength);
 
-    // bytesLeft should not be negative.
     assert(bytesLeft >= 0);
 
     if (bytesLeft) {
+        NSError *streamError = [self.outputFileStream streamError];
         [self.outputFileStream close];
         [connection cancel];
-        self.failCallback([self.outputFileStream streamError]);
+        self.failCallback(streamError ?: [CodePushErrorUtils transientErrorWithMessage:@"Failed to write the downloaded update to disk."]);
     }
 }
 
@@ -112,14 +112,12 @@ failCallback:(void (^)(NSError *err))failCallback {
 - (void)connectionDidFinishLoading:(NSURLConnection *)connection {
     [self.outputFileStream close];
     if (self.receivedContentLength < 1) {
-        NSError *err = [CodePushErrorUtils errorWithMessage:[NSString stringWithFormat:@"Received empty response from %@", self.downloadUrl]];
+        NSError *err = [CodePushErrorUtils transientErrorWithMessage:[NSString stringWithFormat:@"Received empty response from %@", self.downloadUrl]];
         self.failCallback(err);
         return;
     }
-    
-    // expectedContentLength might be -1 when NSURLConnection don't know the length(e.g. response encode with gzip)
+
     if (self.expectedContentLength > 0) {
-        // We should have received all of the bytes if this is called.
         assert(self.receivedContentLength == self.expectedContentLength);
     }
 

@@ -47,7 +47,7 @@ class CODE_PUSH_TEST_APP_NAME extends Component {
         return this.setStateAndSendMessage("Download succeeded.", "DOWNLOAD_SUCCEEDED", [localPackage]);
     }
     downloadError(error) {
-        return this.setStateAndSendMessage("Download error:\n" + error, "DOWNLOAD_ERROR");
+        return this.setStateAndSendMessage("Download error:\n" + error, "DOWNLOAD_ERROR", [error && error.code ? String(error.code) : null]);
     }
 
     // localPackage.install

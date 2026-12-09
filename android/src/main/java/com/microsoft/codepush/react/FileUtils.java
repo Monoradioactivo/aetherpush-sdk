@@ -70,8 +70,8 @@ public class FileUtils {
     }
 
     public static void deleteFileOrFolderSilently(File file) {
-        if (file.isDirectory()) {
-            File[] files = file.listFiles();
+        File[] files = file.isDirectory() ? file.listFiles() : null;
+        if (files != null) {
             for (File fileEntry : files) {
                 if (fileEntry.isDirectory()) {
                     deleteFileOrFolderSilently(fileEntry);
@@ -136,6 +136,16 @@ public class FileUtils {
         return canonicalPath;
     }
 
+    private static void rejectEntryBlockedByEarlierEntry(File entryFile, File destinationFolder, boolean isDirectoryEntry) {
+        boolean blocked = isDirectoryEntry ? entryFile.isFile() : entryFile.isDirectory();
+        for (File ancestor = entryFile.getParentFile(); !blocked && ancestor != null && !ancestor.equals(destinationFolder); ancestor = ancestor.getParentFile()) {
+            blocked = ancestor.exists() && !ancestor.isDirectory();
+        }
+        if (blocked) {
+            throw new CodePushInvalidUpdateException("Update is invalid - an archive entry lies under a path that an earlier entry wrote as a file.", false);
+        }
+    }
+
     public static void unzipFile(File zipFile, String destination) throws IOException {
         FileInputStream fileStream = null;
         BufferedInputStream bufferedStream = null;
@@ -156,6 +166,7 @@ public class FileUtils {
             byte[] buffer = new byte[WRITE_BUFFER_SIZE];
             while ((entry = zipStream.getNextEntry()) != null) {
                 String fileName = validateFileName(entry.getName(), destinationFolder);
+                rejectEntryBlockedByEarlierEntry(new File(destinationFolder, entry.getName()), destinationFolder, entry.isDirectory());
                 File file = new File(fileName);
                 if (entry.isDirectory()) {
                     file.mkdirs();

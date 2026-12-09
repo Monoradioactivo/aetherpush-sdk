@@ -9,6 +9,7 @@ const SERVER_PATH_PREFIXES = {
 export class AcquisitionStatus {
   static DeploymentSucceeded = "DeploymentSucceeded";
   static DeploymentFailed = "DeploymentFailed";
+  static DeploymentSignatureRejected = "DeploymentSignatureRejected";
 }
 
 export class AcquisitionManager {
@@ -123,6 +124,7 @@ export class AcquisitionManager {
       switch (status) {
         case AcquisitionStatus.DeploymentSucceeded:
         case AcquisitionStatus.DeploymentFailed:
+        case AcquisitionStatus.DeploymentSignatureRejected:
           body.status = status;
           break;
         default:

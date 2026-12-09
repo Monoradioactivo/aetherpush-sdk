@@ -2,6 +2,7 @@
 // IMPORTS
 var assert = require("assert");
 var bodyParser = require("body-parser");
+var crypto = require("crypto");
 var express = require("express");
 var Q = require("q");
 //////////////////////////////////////////////////////////////////////////////////////////
@@ -20,7 +21,7 @@ function setupServer(targetPlatform) {
         res.setHeader("Access-Control-Allow-Headers", "origin, content-type, accept, X-CodePush-SDK-Version");
         next();
     });
-    app.get("/v0.1/public/codepush/update_check", function (req, res) {
+    app.get(["/v0.1/public/codepush/update_check", "/v1/public/aether/update_check"], function (req, res) {
         exports.updateCheckCallback && exports.updateCheckCallback(req);
         res.send(exports.updateResponse);
         console.log("Update check called from the app.");
@@ -110,15 +111,14 @@ function createUpdateResponse(mandatory, targetPlatform, randomHash) {
     updateResponse.download_url = "mock.url/v0.1/public/codepush/report_status/download";
     updateResponse.is_mandatory = mandatory;
     updateResponse.label = "mock-update";
-    updateResponse.package_hash = "12345-67890";
+    updateResponse.package_hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     updateResponse.package_size = 12345;
     updateResponse.should_run_binary_version = false;
     updateResponse.update_app_version = false;
     if (!!targetPlatform)
         updateResponse.download_url = targetPlatform.getServerUrl() + "/v0.1/public/codepush/report_status/download";
-    // We need unique hashes to avoid conflicts.
     if (randomHash) {
-        updateResponse.package_hash = "randomHash-" + Math.floor(Math.random() * 10000);
+        updateResponse.package_hash = crypto.randomBytes(32).toString("hex");
     }
     return updateResponse;
 }

@@ -15,14 +15,15 @@ import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.module.model.ReactModuleInfo;
 import com.facebook.react.module.model.ReactModuleInfoProvider;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 // `implements ReactPackage` is redundant (BaseReactPackage already implements it),
 // but the RN CLI's package-class detection regex looks for that literal text.
@@ -63,6 +64,8 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
 
     private static String mPublicKey;
 
+    private static CodePushKeyConfiguration sKeyConfiguration = CodePushKeyConfiguration.disabled();
+
     private static ReactInstanceHolder mReactInstanceHolder;
 
     private static ReactHostHolder mReactHostHolder;
@@ -75,11 +78,6 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         return mServerUrl;
     }
 
-    // No-arg constructor so autolinking can instantiate the package. Without this
-    // the SDK needs a custom `packageInstance` in react-native.config.js, which
-    // makes the New-Architecture autolinking drop the codegen `libraryName` and
-    // never register the TurboModule provider. Initialization is deferred to
-    // ensureInitialized(), which runs when the module is first requested.
     public CodePush() {
     }
 
@@ -104,6 +102,8 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         mIsDebugMode = isDebugMode;
         mSettingsManager = new SettingsManager(mContext);
 
+        ensureBinaryIdentityChecked();
+
         if (sAppVersion == null) {
             try {
                 PackageInfo pInfo = mContext.getPackageManager().getPackageInfo(mContext.getPackageName(), 0);
@@ -117,11 +117,11 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
 
         String publicKeyFromStrings = getCustomPropertyFromStringsIfExist("PublicKey");
         if (publicKeyFromStrings != null) mPublicKey = publicKeyFromStrings;
+        sKeyConfiguration = CodePushKeyConfiguration.load(mContext, mPublicKey, publicKeyFromStrings != null);
 
         String serverUrlFromStrings = getCustomPropertyFromStringsIfExist("ServerUrl");
         if (serverUrlFromStrings != null) mServerUrl = serverUrlFromStrings;
 
-        // ignore liveReload when CodePush is initializing so that unneccessary cache could be cleared
         clearDebugCacheIfNeeded(false);
         initializeUpdateAfterRestart();
     }
@@ -148,6 +148,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         this(deploymentKey, context, isDebugMode);
 
         mPublicKey = getPublicKeyByResourceDescriptor(publicKeyResourceDescriptor);
+        sKeyConfiguration = CodePushKeyConfiguration.load(mContext, mPublicKey, false);
     }
 
     private CodePush(String deploymentKey, Context context, boolean isDebugMode, String serverUrl, Integer publicKeyResourceDescriptor) {
@@ -155,6 +156,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
 
         if (publicKeyResourceDescriptor != null) {
             mPublicKey = getPublicKeyByResourceDescriptor(publicKeyResourceDescriptor);
+            sKeyConfiguration = CodePushKeyConfiguration.load(mContext, mPublicKey, false);
         }
 
         mServerUrl = serverUrl;
@@ -235,6 +237,10 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         return mPublicKey;
     }
 
+    CodePushKeyConfiguration getKeyConfiguration() {
+        return sKeyConfiguration;
+    }
+
     long getBinaryResourcesModifiedTime() {
         try {
             String packageName = this.mContext.getPackageName();
@@ -287,40 +293,96 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     public String getJSBundleFileInternal(String assetsBundleFileName) {
+        ensureBinaryIdentityChecked();
         this.mAssetsBundleFileName = assetsBundleFileName;
         String binaryJsBundleUrl = CodePushConstants.ASSETS_BUNDLE_PREFIX + assetsBundleFileName;
 
-        String packageFilePath = null;
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
         try {
-            packageFilePath = mUpdateManager.getCurrentPackageBundlePath(this.mAssetsBundleFileName);
-        } catch (CodePushMalformedDataException e) {
-            // We need to recover the app in case 'codepush.json' is corrupted
-            CodePushUtils.log(e.getMessage());
-            clearUpdates();
-        }
+            if (CodePushProcessState.isUpdateStorageUnavailable()) {
+                return useBinaryBundle(binaryJsBundleUrl);
+            }
 
-        if (packageFilePath == null) {
-            // There has not been any downloaded updates.
-            CodePushUtils.logBundleUrl(binaryJsBundleUrl);
-            sIsRunningBinaryVersion = true;
-            return binaryJsBundleUrl;
-        }
+            String currentPackageHash = null;
+            JSONObject packageMetadata = null;
+            String packageFilePath = null;
+            try {
+                currentPackageHash = mUpdateManager.getCurrentPackageHash();
+                if (currentPackageHash != null) {
+                    packageMetadata = mUpdateManager.getPackage(currentPackageHash);
+                    packageFilePath = mUpdateManager.getPackageBundlePath(currentPackageHash, packageMetadata, this.mAssetsBundleFileName);
+                }
+            } catch (CodePushMalformedDataException e) {
+                CodePushUtils.log(e.getMessage());
+                clearUpdates();
+                return useBinaryBundle(binaryJsBundleUrl);
+            }
 
-        JSONObject packageMetadata = this.mUpdateManager.getCurrentPackage();
-        if (isPackageBundleLatest(packageMetadata)) {
-            CodePushUtils.logBundleUrl(packageFilePath);
-            sIsRunningBinaryVersion = false;
-            return packageFilePath;
-        } else {
-            // The binary version is newer.
+            if (packageFilePath == null) {
+                return useBinaryBundle(binaryJsBundleUrl);
+            }
+
+            if (isPackageBundleLatest(packageMetadata)) {
+                CodePushUtils.logBundleUrl(packageFilePath);
+                sIsRunningBinaryVersion = false;
+                CodePushProcessState.setLoadedPackageHash(currentPackageHash);
+                return packageFilePath;
+            }
+
             this.mDidUpdate = false;
             if (!this.mIsDebugMode || hasBinaryVersionChanged(packageMetadata)) {
                 this.clearUpdates();
             }
+            return useBinaryBundle(binaryJsBundleUrl);
+        } finally {
+            lock.unlock();
+        }
+    }
 
-            CodePushUtils.logBundleUrl(binaryJsBundleUrl);
-            sIsRunningBinaryVersion = true;
-            return binaryJsBundleUrl;
+    private String useBinaryBundle(String binaryJsBundleUrl) {
+        CodePushUtils.logBundleUrl(binaryJsBundleUrl);
+        sIsRunningBinaryVersion = true;
+        CodePushProcessState.setLoadedPackageHash(null);
+        return binaryJsBundleUrl;
+    }
+
+    private void ensureBinaryIdentityChecked() {
+        if (!CodePushProcessState.claimBinaryIdentityCheck()) {
+            return;
+        }
+
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            String currentIdentity = CodePushBinaryIdentity.read(mContext);
+            String storedIdentity = mSettingsManager.getBinaryIdentity();
+            if (currentIdentity != null && currentIdentity.equals(storedIdentity)) {
+                return;
+            }
+
+            if (currentIdentity != null && storedIdentity != null && mIsDebugMode
+                    && CodePushBinaryIdentity.haveSameAppVersion(currentIdentity, storedIdentity)) {
+                mSettingsManager.saveBinaryIdentity(currentIdentity);
+                return;
+            }
+
+            CodePushUtils.log("The binary changed or was installed for the first time, clearing stored updates.");
+            CodePushProcessState.advanceStorageEpoch();
+            boolean codePushRootDeleted = mUpdateManager.deleteCodePushRoot();
+            mSettingsManager.removeUpdateRecords();
+            if (!codePushRootDeleted) {
+                CodePushUtils.log("Unable to clear the stored updates; running the binary bundle until the next launch.");
+                CodePushProcessState.markUpdateStorageUnavailable();
+                return;
+            }
+
+            if (currentIdentity != null) {
+                mSettingsManager.saveBinaryIdentity(currentIdentity);
+            }
+        } finally {
+            lock.unlock();
+            mUpdateManager.scheduleStagingSweep();
         }
     }
 
@@ -329,49 +391,59 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     void initializeUpdateAfterRestart() {
-        // Reset the state which indicates that
-        // the app was just freshly updated.
         mDidUpdate = false;
 
-        JSONObject pendingUpdate = mSettingsManager.getPendingUpdate();
-        if (pendingUpdate != null) {
-            JSONObject packageMetadata = null;
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            JSONObject pendingUpdate = mSettingsManager.getPendingUpdate();
+            if (pendingUpdate == null) {
+                return;
+            }
 
+            String pendingHash = pendingUpdate.optString(CodePushConstants.PENDING_UPDATE_HASH_KEY);
+            String currentHash;
+            JSONObject packageMetadata;
             try {
+                currentHash = this.mUpdateManager.getCurrentPackageHash();
                 packageMetadata = this.mUpdateManager.getCurrentPackage();
             } catch (CodePushMalformedDataException e) {
-                // We need to recover the app in case 'codepush.json' is corrupted
                 CodePushUtils.log(e);
                 clearUpdates();
                 return;
             }
+
+            if (!pendingHash.equals(currentHash)) {
+                String replacedPendingHash = mSettingsManager.getReplacedPendingHash(pendingUpdate);
+                if (replacedPendingHash == null || !replacedPendingHash.equals(currentHash)) {
+                    CodePushUtils.log("Removing a pending update record that does not name the current package.");
+                    mSettingsManager.removePendingUpdate();
+                    return;
+                }
+
+                CodePushUtils.log("Restoring the pending update record of the current package, which an interrupted install replaced.");
+                mSettingsManager.savePendingUpdate(currentHash, false);
+                pendingHash = currentHash;
+                pendingUpdate = mSettingsManager.getPendingUpdate();
+                if (pendingUpdate == null) {
+                    return;
+                }
+            }
+
             if (packageMetadata == null || !isPackageBundleLatest(packageMetadata) && hasBinaryVersionChanged(packageMetadata)) {
                 CodePushUtils.log("Skipping initializeUpdateAfterRestart(), binary version is newer");
                 return;
             }
 
-            try {
-                boolean updateIsLoading = pendingUpdate.getBoolean(CodePushConstants.PENDING_UPDATE_IS_LOADING_KEY);
-                if (updateIsLoading) {
-                    // Pending update was initialized, but notifyApplicationReady was not called.
-                    // Therefore, deduce that it is a broken update and rollback.
-                    CodePushUtils.log("Update did not finish loading the last time, rolling back to a previous version.");
-                    sNeedToReportRollback = true;
-                    rollbackPackage();
-                } else {
-                    // There is in fact a new update running for the first
-                    // time, so update the local state to ensure the client knows.
-                    mDidUpdate = true;
-
-                    // Mark that we tried to initialize the new update, so that if it crashes,
-                    // we will know that we need to rollback when the app next starts.
-                    mSettingsManager.savePendingUpdate(pendingUpdate.getString(CodePushConstants.PENDING_UPDATE_HASH_KEY),
-                            /* isLoading */true);
-                }
-            } catch (JSONException e) {
-                // Should not happen.
-                throw new CodePushUnknownException("Unable to read pending update metadata stored in SharedPreferences", e);
+            if (pendingUpdate.optBoolean(CodePushConstants.PENDING_UPDATE_IS_LOADING_KEY)) {
+                CodePushUtils.log("Update did not finish loading the last time, rolling back to a previous version.");
+                sNeedToReportRollback = rollbackPackage();
+            } else {
+                mDidUpdate = true;
+                mSettingsManager.savePendingUpdate(pendingHash, true);
             }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -400,7 +472,8 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
                     binaryModifiedDateDuringPackageInstall == binaryResourcesModifiedTime &&
                     (isUsingTestConfiguration() || sAppVersion.equals(packageAppVersion));
         } catch (NumberFormatException e) {
-            throw new CodePushUnknownException("Error in reading binary modified date from package metadata", e);
+            CodePushUtils.log("Unable to read the binary modified date from package metadata, treating the package as outdated.");
+            return false;
         }
     }
 
@@ -417,11 +490,47 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         sAppVersion = appVersionOverride;
     }
 
-    private void rollbackPackage() {
-        JSONObject failedPackage = mUpdateManager.getCurrentPackage();
-        mSettingsManager.saveFailedUpdate(failedPackage);
-        mUpdateManager.rollbackPackage();
-        mSettingsManager.removePendingUpdate();
+    private boolean rollbackPackage() {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            String currentHash = mUpdateManager.getCurrentPackageHash();
+            String previousHash = mUpdateManager.getPreviousPackageHash();
+            if (currentHash == null || currentHash.equals(previousHash)) {
+                if (writeRollbackStatus(currentHash)) {
+                    mSettingsManager.removePendingUpdate();
+                }
+                return false;
+            }
+
+            JSONObject failedPackage = mUpdateManager.getPackageIfReadable(currentHash);
+            if (failedPackage == null) {
+                failedPackage = new JSONObject();
+                CodePushUtils.setJSONValueForKey(failedPackage, CodePushConstants.PACKAGE_HASH_KEY, currentHash);
+            }
+
+            if (!writeRollbackStatus(previousHash)) {
+                return false;
+            }
+            mSettingsManager.saveFailedUpdate(failedPackage);
+            mSettingsManager.saveRollbackReport(failedPackage);
+            mSettingsManager.removePendingUpdate();
+            mUpdateManager.removePackageFolders(Collections.singletonList(currentHash));
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private boolean writeRollbackStatus(String runningPackageHash) {
+        try {
+            mUpdateManager.writePackageHashes(runningPackageHash, null);
+            return true;
+        } catch (RuntimeException e) {
+            CodePushUtils.log("Unable to write the rollback to the status file; running the binary bundle until the next launch. " + e.getMessage());
+            CodePushProcessState.markUpdateStorageUnavailable();
+            return false;
+        }
     }
 
     public void setNeedToReportRollback(boolean needToReportRollback) {
@@ -442,9 +551,24 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     public void clearUpdates() {
-        mUpdateManager.clearUpdates();
-        mSettingsManager.removePendingUpdate();
-        mSettingsManager.removeFailedUpdates();
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            CodePushProcessState.advanceStorageEpoch();
+            mUpdateManager.clearUpdates();
+            mSettingsManager.removePendingUpdate();
+            mSettingsManager.removeFailedUpdates();
+            mSettingsManager.removeRollbackReport();
+            mSettingsManager.removeBinaryIdentity();
+            if (!CodePushProcessState.isUpdateStorageUnavailable()) {
+                String currentIdentity = CodePushBinaryIdentity.read(mContext);
+                if (currentIdentity != null) {
+                    mSettingsManager.saveBinaryIdentity(currentIdentity);
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     public static void setReactInstanceHolder(ReactInstanceHolder reactInstanceHolder) {
