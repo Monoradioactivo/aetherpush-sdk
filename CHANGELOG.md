@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.3.3...v1.4.0) (2026-12-09)
+
+
+### Features
+
+* **verifier:** an ML-DSA public key is recognized and rejects every update until SDK-B adds ML-DSA verification ([0d38312](https://github.com/Monoradioactivo/aetherpush-sdk/commit/0d38312a09af1740c080ab78347e9c38e838d25c))
+* **verifier:** pin the release verifier and close the unsigned-payload bypasses ([#119](https://github.com/Monoradioactivo/aetherpush-sdk/issues/119)) ([0d38312](https://github.com/Monoradioactivo/aetherpush-sdk/commit/0d38312a09af1740c080ab78347e9c38e838d25c))
+
+
+### Bug Fixes
+
+* **ios:** a release zip that holds symbolic links now fails to install on every iOS binary ([0d38312](https://github.com/Monoradioactivo/aetherpush-sdk/commit/0d38312a09af1740c080ab78347e9c38e838d25c))
+* **native:** apps that call the SDK's native classes directly lose these methods: on Android CodePushUpdateManager.downloadPackage, installPackage(JSONObject, boolean), rollbackPackage and the CodePushUpdateUtils signature helpers, and SettingsManager.saveFailedUpdate changes its return type; on iOS CodePushPackage downloadPackage:...publicKey:, installPackage:removePendingUpdate:error:, +rollbackPackage and the JWT helpers in CodePushUpdateUtils; CodePush.h adds CodePushReleaseVerifier and CodePushRollbackOutcome ([0d38312](https://github.com/Monoradioactivo/aetherpush-sdk/commit/0d38312a09af1740c080ab78347e9c38e838d25c))
+* **verifier:** a binary with a public key now rejects an unsigned single-file release instead of installing it ([0d38312](https://github.com/Monoradioactivo/aetherpush-sdk/commit/0d38312a09af1740c080ab78347e9c38e838d25c))
+* **verifier:** download and sync failures caused by the release itself now reject with the error code CodePushSignatureRejected or CodePushInvalidUpdate ([0d38312](https://github.com/Monoradioactivo/aetherpush-sdk/commit/0d38312a09af1740c080ab78347e9c38e838d25c))
+
 ## [1.3.3](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.3.2...v1.3.3) (2026-09-26)
 
 
