@@ -20,7 +20,7 @@ function setupServer(targetPlatform) {
         res.setHeader("Access-Control-Allow-Headers", "origin, content-type, accept, X-CodePush-SDK-Version");
         next();
     });
-    app.get("/v0.1/public/codepush/update_check", function (req, res) {
+    app.get(["/v0.1/public/codepush/update_check", "/v1/public/aether/update_check"], function (req, res) {
         exports.updateCheckCallback && exports.updateCheckCallback(req);
         res.send(exports.updateResponse);
         console.log("Update check called from the app.");
