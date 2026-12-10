@@ -9,6 +9,7 @@ var TestBuilder = (function () {
     }
     TestBuilder.describe = getDescribe();
     TestBuilder.it = getIt();
+    TestBuilder.failRunningTest = function () { };
     return TestBuilder;
 }());
 exports.TestBuilder = TestBuilder;
@@ -62,10 +63,21 @@ function getDescribe() {
 }
 function itInternal(func, expectation, isCoreTest, assertion) {
     if ((!TestConfig.onlyRunCoreTests || isCoreTest)) {
-        // Create a wrapper around the assertion to set the timeout on the test to 10 minutes.
         var assertionWithTimeout = function (done) {
             this.timeout(10 * 2 * 60 * 1000);
-            assertion(done);
+            var finished = false;
+            var failedByHarness = false;
+            TestBuilder.failRunningTest = function (error) {
+                if (finished) return;
+                finished = true;
+                failedByHarness = true;
+                done(error || new Error("The harness failed the running test without an error."));
+            };
+            assertion(function (error) {
+                if (failedByHarness) return;
+                finished = true;
+                done(error);
+            });
         };
         return it(expectation, assertionWithTimeout);
     }
