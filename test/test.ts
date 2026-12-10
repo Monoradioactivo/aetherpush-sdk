@@ -120,28 +120,17 @@ class RNAndroid extends Platform.Android implements RNPlatform {
         return TestUtil.getProcessOutput("adb install -r " + this.getBinaryPath(projectDirectory), { cwd: androidDirectory }).then(() => { return null; });
     }
 
-    /**
-     * Build function of the test application, the command depends on the OS
-     */
     buildFunction(androidDirectory: string): Q.Promise<void> {
         const gradlewCommand = process.platform === "darwin" || process.platform === "linux" ? "./gradlew" : "gradlew";
-        return TestUtil.getProcessOutput(`${gradlewCommand} clean`, { noLogStdOut: true, cwd: androidDirectory })
-            .then(() => TestUtil.getProcessOutput(`${gradlewCommand} assembleRelease --daemon`, { noLogStdOut: true, cwd: androidDirectory }))
+        del.sync([path.join(androidDirectory, "app", "build")], { force: true });
+        return TestUtil.getProcessOutput(`${gradlewCommand} assembleRelease --daemon`, { noLogStdOut: true, cwd: androidDirectory, timeout: 8 * 60 * 1000 })
             .then(() => { return null; });
     }
 
-    /**
-     * Builds the binary of the project on this platform.
-     */
     buildApp(projectDirectory: string): Q.Promise<void> {
-        // In order to run on Android without the package manager, we must create a release APK and then sign it with the debug certificate.
         const androidDirectory: string = path.join(projectDirectory, TestConfig.TestAppName, "android");
-        // If the build fails for the first time, try  rebuild app again
-        try {
-            return this.buildFunction(androidDirectory);
-        } catch {
-            return this.buildFunction(androidDirectory);
-        }
+        return this.buildFunction(androidDirectory)
+            .catch(() => this.buildFunction(androidDirectory));
     }
 }
 
@@ -164,11 +153,8 @@ class RNIOS extends Platform.IOS implements RNPlatform {
         return true;
     }
 
-    /**
-     * Returns the path to the binary of the given project on this platform.
-     */
     getBinaryPath(projectDirectory: string): string {
-        return path.join(projectDirectory, TestConfig.TestAppName, "ios", "build", "Build", "Products", "Release-iphonesimulator", TestConfig.TestAppName + ".app");
+        return path.join(projectDirectory, TestConfig.TestAppName, "ios", "DerivedData", "Build", "Products", "Release-iphonesimulator", TestConfig.TestAppName + ".app");
     }
 
     /**
@@ -225,32 +211,27 @@ class RNIOS extends Platform.IOS implements RNPlatform {
      */
     private static iosFirstBuild: any = {};
 
-    /**
-     * Builds the binary of the project on this platform.
-     */
     buildApp(projectDirectory: string): Q.Promise<void> {
         const iOSProject: string = path.join(projectDirectory, TestConfig.TestAppName, "ios");
 
         return this.getEmulatorManager().getTargetEmulator()
             .then((targetEmulator: string) => {
                 return TestUtil.getProcessOutput("xcodebuild -workspace " + path.join(iOSProject, TestConfig.TestAppName) + ".xcworkspace -scheme " + TestConfig.TestAppName +
-                    " -configuration Release -destination \"platform=iOS Simulator,id=" + targetEmulator + "\" -derivedDataPath build", { cwd: iOSProject, timeout: 30 * 60 * 1000, maxBuffer: 1024 * 1024 * 5000, noLogStdOut: true });
+                    " -configuration Release -destination \"platform=iOS Simulator,id=" + targetEmulator + "\" -derivedDataPath DerivedData", { cwd: iOSProject, timeout: 8 * 60 * 1000, maxBuffer: 1024 * 1024 * 5000, noLogStdOut: true });
             })
             .then<void>(
                 () => { return null; },
                 (error: any) => {
                     console.info(error);
-                    // The first time an iOS project is built, it fails because it does not finish building libReact.a before it builds the test app.
-                    // Simply build again to fix the issue.
                     if (!RNIOS.iosFirstBuild[projectDirectory]) {
-                        const iosBuildFolder = path.join(iOSProject, "build");
-                        if (fs.existsSync(iosBuildFolder)) {
-                            del.sync([iosBuildFolder], { force: true });
+                        const derivedDataFolder = path.join(iOSProject, "DerivedData");
+                        if (!error.killed && fs.existsSync(derivedDataFolder)) {
+                            del.sync([derivedDataFolder], { force: true });
                         }
                         RNIOS.iosFirstBuild[projectDirectory] = true;
                         return this.buildApp(projectDirectory);
                     }
-                    return null;
+                    throw error;
                 });
     }
 }
@@ -434,28 +415,27 @@ class RNProjectManager extends ProjectManager {
         return Q<void>(null);
     }
 
-    /**
-     * Runs the test app on the given target / platform.
-     */
     public runApplication(projectDirectory: string, targetPlatform: Platform.IPlatform): Q.Promise<void> {
         console.log("Running project in " + projectDirectory + " on " + targetPlatform.getName());
+        const failCallingTest = TestBuilder.failRunningTest;
 
         return Q<void>(null)
             .then(() => {
-                // Build if this scenario has not yet been built.
                 if (!RNProjectManager.currentScenarioHasBuilt[projectDirectory]) {
-                    RNProjectManager.currentScenarioHasBuilt[projectDirectory] = true;
-                    return (<RNPlatform><any>targetPlatform).buildApp(projectDirectory);
+                    return (<RNPlatform><any>targetPlatform).buildApp(projectDirectory)
+                        .then(() => { RNProjectManager.currentScenarioHasBuilt[projectDirectory] = true; });
                 }
             })
             .then(() => {
-                // Uninstall the app so that the installation is clean and no files are left around for each test.
                 return targetPlatform.getEmulatorManager().uninstallApplication(TestConfig.TestNamespace);
             })
             .then(() => {
-                // Install and launch the app.
                 return (<RNPlatform><any>targetPlatform).installApp(projectDirectory)
                     .then<void>(targetPlatform.getEmulatorManager().launchInstalledApplication.bind(undefined, TestConfig.TestNamespace));
+            })
+            .catch((error: unknown) => {
+                failCallingTest(error);
+                throw error;
             });
     }
 }

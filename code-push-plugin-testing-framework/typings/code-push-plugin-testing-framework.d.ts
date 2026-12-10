@@ -385,6 +385,7 @@ declare module 'code-push-plugin-testing-framework/script/testBuilder' {
 	export class TestBuilder {
 	    static describe: ITestBuilderContextDefintion;
 	    static it: ITestBuilderTestDefinition;
+	    static failRunningTest: (error: unknown) => void;
 	}
 	/** Singleton class for TestBuilder.describe to use internally to define the context. */
 	export class TestContext {
