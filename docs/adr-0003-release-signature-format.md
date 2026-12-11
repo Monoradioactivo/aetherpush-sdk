@@ -1,6 +1,6 @@
 # ADR 0003: a versioned, algorithm-agile release signature
 
-- Status: accepted, 2026-12-08, for the format and the verifier rules. The one new dependency (§ Dependencies for approval) is proposed and waits for Adrian. Nothing here is built; every change is a card in § Cards.
+- Status: accepted, 2026-12-08, for the format and the verifier rules. Adrian approved the one new dependency (§ Dependencies for approval) on 2026-12-11. Each change is a card in § Cards; the SDK-B card chose the JNI route on Android (§ Devices).
 - Card: https://trello.com/c/ZnntPf3l (`sdk-release-signature-format-agility`), a follow-up of the post-quantum research card https://trello.com/c/xTDhgco8.
 - Numbering follows the workspace: ADR 0001 is `aether-server` `docs/mcp/adr-0001-mcp-server.md`, ADR 0002 is `aether-mcp` `docs/adr-0002-sign-in-and-full-catalog.md`.
 - Anchors: `aetherpush-sdk` main `66b51c5`, `aether-cli` main `d738e6f`, `aether-expo-plugin` main `a35b2f7`. Paths without a repository name are in `aetherpush-sdk`.
@@ -193,7 +193,7 @@ The verification operation is FIPS 204 ML-DSA.Verify, pure, with an empty contex
 
 ### Devices
 
-One implementation on every OS version: `mldsa-native` (PQ Code Package), tag `v2.1.0` (`c9999d7`), vendored as verify-only portable C. On iOS it compiles into the pod through its own explicit `source_files` entry for the vendored directory. The existing glob, `ios/CodePush/*.{h,m,mm}` (`CodePush.podspec:17`), does not recurse on purpose: `ios/CodePush/` holds stale copies of SSZipArchive, JWT and Base64 that the pod takes as dependencies instead, and a recursive glob would compile them too.
+One implementation on every OS version: `mldsa-native` (PQ Code Package), tag `v2.1.0` (`c9999d7`), vendored as verify-only portable C. On iOS it compiles into the pod through its own explicit `source_files` entry for the wrapper, which includes the vendored unit; the vendored directory itself is in `preserve_paths`. The existing glob, `ios/CodePush/*.{h,m,mm}` (`CodePush.podspec:17`), does not recurse on purpose: `ios/CodePush/` holds stale copies of SSZipArchive, JWT and Base64 that the pod takes as dependencies instead, and a recursive glob would compile them too.
 
 On Android it is one of:
 
@@ -201,6 +201,15 @@ On Android it is one of:
 - BouncyCastle's lightweight `MLDSASigner`.
 
 The SDK-B card measures both in a release APK before choosing. JNI keeps one implementation and one set of test vectors across platforms. Its costs: it is the library's first native build, which needs the NDK and CMake on the customer's CI, four ABIs and 16 KB page alignment. BouncyCastle has no native surface. Its cost is a large jar that shrinks only when the app runs R8, plus duplicate-class failures beside another library's `bcprov-jdk15on`.
+
+The SDK-B card measured both routes. It built release APKs of a React Native 0.86 app for four ABIs with NDK 27.1:
+
+| Route | APK growth, R8 off | APK growth, R8 on | Beside `bcprov-jdk15on` 1.70 |
+|---|---|---|---|
+| JNI | 82,249 bytes | 82,249 bytes | builds |
+| BouncyCastle `bcprov-jdk18on` 1.87 | 2,228,676 bytes | 33,006 bytes | fails `checkReleaseDuplicateClasses` |
+
+JNI ships. The React Native templates turn R8 off by default, which is BouncyCastle's worst case. A New Architecture app's release build already runs CMake and the NDK for its own native code. On React Native 0.76 to 0.81 an app that turns the New Architecture off does not (`NdkConfiguratorUtils.kt` skips the NDK setup), so that app's CI needs the NDK and CMake for this library alone. On 0.86, where the sizes above were measured, the flag does not turn the NDK off. Each `.so` is 13 to 18 KB, has 16 KB `LOAD` alignment and exports only the JNI entry point. Verification takes about 44 KB of stack, measured with `-fstack-usage`.
 
 Whichever route ships must:
 
@@ -287,10 +296,10 @@ Android SDKs up to 1.3.3 also accept PS256 and RS512 tokens from the same key. N
 
 | Dependency | Where | License | Size | Status |
 |---|---|---|---|---|
-| `mldsa-native` v2.1.0, vendored verify-only C, ML-DSA-65 | `aetherpush-sdk` iOS, and Android if the JNI route wins | Apache-2.0 OR ISC OR MIT (the SDK is MIT) | 13,520 bytes of code and constants on iOS arm64 at `-Os` (F6) | proposed; the exit condition of the SDK-B card |
-| BouncyCastle `bcprov-jdk18on` (lightweight `MLDSASigner`) | `aetherpush-sdk` Android, only if it beats JNI | Bouncy Castle licence (MIT-style) | 1.79 jar 8,575,537 bytes; its ML-DSA classes 100,899 bytes uncompressed | alternative, measured on the SDK-B card |
+| `mldsa-native` v2.1.0, vendored verify-only C, ML-DSA-65 | `aetherpush-sdk` iOS, and Android if the JNI route wins | Apache-2.0 OR ISC OR MIT (the SDK is MIT) | 13,520 bytes of code and constants on iOS arm64 at `-Os` (F6) | approved 2026-12-11; vendored on iOS and Android by the SDK-B card |
+| BouncyCastle `bcprov-jdk18on` (lightweight `MLDSASigner`) | `aetherpush-sdk` Android, only if it beats JNI | Bouncy Castle licence (MIT-style) | 1.79 jar 8,575,537 bytes; its ML-DSA classes 100,899 bytes uncompressed | not adopted (§ Devices) |
 
-No npm dependency is proposed. Interop between a Node-made ML-DSA-65 signature and `mldsa-native` was not run in this card. The SDK-B card runs it together with negative vectors: a non-empty context, HashML-DSA, a truncated signature, a wrong key.
+No npm dependency is proposed. Interop between a Node-made ML-DSA-65 signature and `mldsa-native` was not run in this card. The SDK-B card ran it together with negative vectors (a non-empty context, HashML-DSA, a truncated signature, a wrong key) and the Wycheproof ML-DSA-65 verify set, and committed them under `test/mldsa/`.
 
 ## Cards
 

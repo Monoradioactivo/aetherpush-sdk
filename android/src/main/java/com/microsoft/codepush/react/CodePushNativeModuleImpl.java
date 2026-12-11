@@ -433,9 +433,9 @@ public class CodePushNativeModuleImpl {
                     }
 
                     CodePushKeyConfiguration keyConfiguration = mCodePush.getKeyConfiguration();
-                    String unverifiableReason = keyConfiguration.getUnverifiableReason();
-                    if (unverifiableReason != null) {
-                        throw new CodePushSignatureRejectedException(unverifiableReason);
+                    String rejectionReason = keyConfiguration.getRejectionReason();
+                    if (rejectionReason != null) {
+                        throw new CodePushSignatureRejectedException(rejectionReason);
                     }
 
                     CodePushUtils.setJSONValueForKey(mutableUpdatePackage, CodePushConstants.BINARY_MODIFIED_TIME_KEY, "" + mCodePush.getBinaryResourcesModifiedTime());

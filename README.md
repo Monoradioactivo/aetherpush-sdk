@@ -52,6 +52,13 @@ classic bridge path as a compile-time fallback, so it also builds for a consumer
 who has explicitly opted out of the New Architecture. See
 [Native architecture](#native-architecture).
 
+On Android the SDK compiles a small native library, the ML-DSA-65 signature
+verifier, so the build needs the Android NDK and CMake. New Architecture builds
+already use both. An app that turns the New Architecture off on React Native
+0.81 or earlier does not, so its CI has to install them. The library takes its
+NDK version from the root project's `ndkVersion`, which the React Native
+templates set.
+
 ## How it works
 
 At startup the SDK decides which JavaScript bundle React Native should load. If a
@@ -139,8 +146,51 @@ path styles at runtime.
 ### Code signing
 
 If you release signed bundles, add the public key as `CodePushPublicKey`: in
-`Info.plist` on iOS, in `strings.xml` on Android. The SDK then verifies the JWT
+`Info.plist` on iOS, in `strings.xml` on Android. The SDK then verifies the
 signature on each downloaded update and rejects a bundle that does not match.
+
+The SDK verifies RSA (RS256) and ML-DSA-65 signatures. It reads each key's
+algorithm from the key itself. To add more keys, list them in
+`AetherAdditionalPublicKeys`: an array of strings in `Info.plist`, a
+`string-array` resource on Android. An update installs only when, for every
+algorithm the binary holds a key for, the release carries a valid signature
+from one of those keys. A binary with an RSA key and an ML-DSA-65 key therefore
+rejects a release signed with RSA alone.
+
+To add a post-quantum key without cutting off installed apps, follow this order
+([ADR 0003](./docs/adr-0003-release-signature-format.md), Decision 5):
+
+1. Generate an ML-DSA-65 key pair.
+2. Sign every release with both keys (`aether release-react <appName>
+   <platform> --privateKeyPath rsa.pem --privateKeyPath mldsa.pem`, CLI 0.17.0
+   or later on Node.js 24.6.0 or later). Installed binaries keep verifying the
+   RSA signature. The `aetherpush-deploy-action` GitHub Action passes a single
+   key, so it cannot sign with both yet.
+3. Before you submit the first binary that holds the ML-DSA-65 key, publish two
+   dual-signed releases with changed content to every binary range that binary
+   targets. The new binary rejects every release signed before you started dual
+   signing, so the second release gives the first one a rollback target. Keep
+   every release you might roll back to or promote dual-signed.
+4. Ship binaries built with an SDK release later than 1.4.x, with the
+   ML-DSA-65 public key in `AetherAdditionalPublicKeys` and the RSA key still
+   in `CodePushPublicKey`. SDK 1.4.x and earlier cannot verify ML-DSA-65, and a
+   binary built with one of them and that key rejects every update. The Expo
+   config plugin writes only `CodePushPublicKey` today, so Expo apps cannot
+   add the second key through it yet.
+
+If a binary that holds both keys is already out and the latest release is
+signed with RSA alone, signing the same bundle again does not help: the server
+refuses it as a duplicate, and the binary has already recorded that release as
+failed. Publish a dual-signed release with changed content.
+
+Keep signing with RSA for as long as a binary that holds the RSA key is
+installed.
+
+A rejected update is reported to the server as `DeploymentSignatureRejected`,
+and the device stays on the bundle it runs. On Android the same status covers a
+verifier library that failed to load, for example when an app's packaging drops
+an ABI; the device log names the cause. Before you submit a binary with a new
+key, install one dual-signed update on the exact build you will upload.
 
 ## Usage
 

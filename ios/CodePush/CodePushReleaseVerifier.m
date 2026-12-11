@@ -7,10 +7,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../../native/aether-mldsa65/aether_mldsa65.h"
+
 static NSString *const CodePushPublicKeyInfoKey = @"CodePushPublicKey";
 static NSString *const AetherPublicKeyInfoKey = @"AetherPublicKey";
 static NSString *const AetherAdditionalPublicKeysInfoKey = @"AetherAdditionalPublicKeys";
 static NSString *const RS256AlgorithmName = @"RS256";
+static NSString *const MLDSA65AlgorithmName = @"ML-DSA-65";
 static NSString *const AlgorithmHeaderKey = @"alg";
 static NSString *const CriticalHeaderKey = @"crit";
 static NSString *const ContentHashClaimKey = @"contentHash";
@@ -132,7 +135,7 @@ static BOOL CodePushBytesEqual(const uint8_t *bytes, NSUInteger offset, NSUInteg
     return length == expectedLength && memcmp(bytes + offset, expected, expectedLength) == 0;
 }
 
-static CodePushPublicKeyAlgorithm CodePushParsePublicKeyDER(NSData *der, NSData **rsaPublicKey, NSUInteger *modulusBitLength)
+static CodePushPublicKeyAlgorithm CodePushParsePublicKeyDER(NSData *der, NSData **rsaPublicKey, NSData **mlDsa65PublicKey, NSUInteger *modulusBitLength)
 {
     const uint8_t *bytes = der.bytes;
     NSUInteger length = der.length;
@@ -190,6 +193,7 @@ static CodePushPublicKeyAlgorithm CodePushParsePublicKeyDER(NSData *der, NSData 
         if (algorithmIdentifier.endOffset == firstChild.endOffset
             && length == MLDSA65SubjectPublicKeyInfoLength
             && CodePushBytesEqual(bytes, 0, sizeof(MLDSA65SubjectPublicKeyInfoPrefix), MLDSA65SubjectPublicKeyInfoPrefix, sizeof(MLDSA65SubjectPublicKeyInfoPrefix))) {
+            *mlDsa65PublicKey = [der subdataWithRange:NSMakeRange(sizeof(MLDSA65SubjectPublicKeyInfoPrefix), AETHERPUSH_MLDSA65_PUBLIC_KEY_BYTES)];
             return CodePushPublicKeyAlgorithmMLDSA65;
         }
     }
@@ -330,7 +334,7 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
 
 @implementation CodePushReleaseVerifier {
     NSArray *_rsaPublicKeys;
-    BOOL _hasMLDSA65Key;
+    NSArray<NSData *> *_mlDsa65PublicKeys;
     NSArray<NSString *> *_configurationErrors;
 }
 
@@ -347,9 +351,9 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
     }
 
     NSMutableArray *rsaPublicKeys = [NSMutableArray array];
+    NSMutableArray<NSData *> *mlDsa65PublicKeys = [NSMutableArray array];
     NSMutableArray<NSString *> *configurationErrors = [NSMutableArray array];
     BOOL verificationEnabled = NO;
-    __block BOOL hasMLDSA65Key = NO;
 
     NSString *legacyPublicKey = nil;
     NSString *legacyPublicKeyName = nil;
@@ -397,19 +401,20 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
     [keyTexts enumerateObjectsUsingBlock:^(NSString *keyText, NSUInteger index, BOOL *stop) {
         NSString *keyName = keyNames[index];
         NSData *rsaPublicKey = nil;
+        NSData *mlDsa65PublicKey = nil;
         NSUInteger modulusBitLength = 0;
         BOOL ignoredTrailingData = NO;
         CodePushPublicKeyAlgorithm algorithm = [CodePushReleaseVerifier parsePublicKeyText:keyText
                                                                         allowsTrailingData:(legacyPublicKey != nil && index == 0)
                                                                        ignoredTrailingData:&ignoredTrailingData
                                                                               rsaPublicKey:&rsaPublicKey
+                                                                          mlDsa65PublicKey:&mlDsa65PublicKey
                                                                           modulusBitLength:&modulusBitLength];
         if (ignoredTrailingData && algorithm != CodePushPublicKeyAlgorithmUnsupported) {
             CPLog(@"Data after the first public key in %@ is ignored. Only the first key is trusted.", keyName);
         }
         if (algorithm == CodePushPublicKeyAlgorithmMLDSA65) {
-            hasMLDSA65Key = YES;
-            [configurationErrors addObject:[NSString stringWithFormat:@"%@ is an ML-DSA-65 key, which this SDK version cannot verify.", keyName]];
+            [mlDsa65PublicKeys addObject:mlDsa65PublicKey];
             return;
         }
 
@@ -439,13 +444,10 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
 
     _verificationEnabled = verificationEnabled;
     _rsaPublicKeys = [rsaPublicKeys copy];
-    _hasMLDSA65Key = hasMLDSA65Key;
+    _mlDsa65PublicKeys = [mlDsa65PublicKeys copy];
     _configurationErrors = [configurationErrors copy];
-    _canVerify = verificationEnabled && configurationErrors.count == 0 && rsaPublicKeys.count > 0;
+    _canVerify = verificationEnabled && configurationErrors.count == 0 && (rsaPublicKeys.count > 0 || mlDsa65PublicKeys.count > 0);
 
-    if (_hasMLDSA65Key) {
-        CPLog(@"An ML-DSA-65 public key is configured. This SDK version cannot verify ML-DSA-65 signatures and rejects every update.");
-    }
     if (verificationEnabled && !_canVerify) {
         CPLog(@"Release signature verification is on but cannot verify any update, so every update is rejected: %@", [self unverifiableReason]);
     }
@@ -457,6 +459,7 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
                               allowsTrailingData:(BOOL)allowsTrailingData
                              ignoredTrailingData:(BOOL *)ignoredTrailingData
                                     rsaPublicKey:(NSData **)rsaPublicKey
+                                mlDsa65PublicKey:(NSData **)mlDsa65PublicKey
                                 modulusBitLength:(NSUInteger *)modulusBitLength
 {
     *ignoredTrailingData = NO;
@@ -502,7 +505,7 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
         }
     }
 
-    return CodePushParsePublicKeyDER(der, rsaPublicKey, modulusBitLength);
+    return CodePushParsePublicKeyDER(der, rsaPublicKey, mlDsa65PublicKey, modulusBitLength);
 }
 
 - (NSString *)unverifiableReason
@@ -513,7 +516,7 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
     if (_configurationErrors.count > 0) {
         return [@"Release signature configuration error: " stringByAppendingString:[_configurationErrors componentsJoinedByString:@" "]];
     }
-    if (_rsaPublicKeys.count == 0) {
+    if (_rsaPublicKeys.count == 0 && _mlDsa65PublicKeys.count == 0) {
         return @"Release signature verification is on but no public key is configured.";
     }
     return nil;
@@ -559,14 +562,26 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
         }
     }
 
+    if (_rsaPublicKeys.count > 0 && ![self anyCandidate:candidates satisfiesAlgorithm:RS256AlgorithmName forContentHash:contentHash]) {
+        *error = [CodePushErrorUtils signatureRejectedErrorWithMessage:@"The update contents failed the code signing check: no RS256 signature from a configured key covers them."];
+        return NO;
+    }
+    if (_mlDsa65PublicKeys.count > 0 && ![self anyCandidate:candidates satisfiesAlgorithm:MLDSA65AlgorithmName forContentHash:contentHash]) {
+        *error = [CodePushErrorUtils signatureRejectedErrorWithMessage:@"The update contents failed the code signing check: no ML-DSA-65 signature from a configured key covers them."];
+        return NO;
+    }
+
+    CPLog(@"The update contents succeeded the code signing check.");
+    return YES;
+}
+
+- (BOOL)anyCandidate:(NSArray<NSString *> *)candidates satisfiesAlgorithm:(NSString *)algorithmName forContentHash:(NSString *)contentHash
+{
     for (NSString *candidate in candidates) {
-        if ([self candidate:candidate satisfiesRS256ForContentHash:contentHash]) {
-            CPLog(@"The update contents succeeded the code signing check.");
+        if ([self candidate:candidate satisfiesAlgorithm:algorithmName forContentHash:contentHash]) {
             return YES;
         }
     }
-
-    *error = [CodePushErrorUtils signatureRejectedErrorWithMessage:@"The update contents failed the code signing check."];
     return NO;
 }
 
@@ -627,7 +642,7 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
     return signatureFileData;
 }
 
-- (BOOL)candidate:(NSString *)candidate satisfiesRS256ForContentHash:(NSString *)contentHash
+- (BOOL)candidate:(NSString *)candidate satisfiesAlgorithm:(NSString *)algorithmName forContentHash:(NSString *)contentHash
 {
     NSArray<NSString *> *parts = [candidate componentsSeparatedByString:@"."];
     if (parts.count != 3) {
@@ -636,7 +651,7 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
 
     NSDictionary *header = CodePushDecodeJSONObjectPart(parts[0]);
     id algorithm = header[AlgorithmHeaderKey];
-    if (![algorithm isKindOfClass:[NSString class]] || header[CriticalHeaderKey] != nil || ![algorithm isEqualToString:RS256AlgorithmName]) {
+    if (![algorithm isKindOfClass:[NSString class]] || header[CriticalHeaderKey] != nil || ![algorithm isEqualToString:algorithmName]) {
         return NO;
     }
 
@@ -646,7 +661,22 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
         return NO;
     }
 
-    BOOL signatureVerified = NO;
+    BOOL signatureVerified = [algorithmName isEqualToString:RS256AlgorithmName]
+        ? [self signature:signature verifiesRS256SigningInput:signingInput]
+        : [algorithmName isEqualToString:MLDSA65AlgorithmName] && [self signature:signature verifiesMLDSA65SigningInput:signingInput];
+    if (!signatureVerified) {
+        return NO;
+    }
+
+    NSDictionary *payload = CodePushDecodeJSONObjectPart(parts[1]);
+    id signedContentHash = payload[ContentHashClaimKey];
+    return [signedContentHash isKindOfClass:[NSString class]]
+        && [signedContentHash isEqualToString:contentHash]
+        && CodePushIsSupportedClaimVersion(payload[ClaimVersionClaimKey]);
+}
+
+- (BOOL)signature:(NSData *)signature verifiesRS256SigningInput:(NSData *)signingInput
+{
     for (id publicKey in _rsaPublicKeys) {
         CFErrorRef verificationError = NULL;
         Boolean verified = SecKeyVerifySignature((__bridge SecKeyRef)publicKey,
@@ -658,19 +688,26 @@ static NSString *CodePushCompactTokenFromData(NSData *data)
             CFRelease(verificationError);
         }
         if (verified) {
-            signatureVerified = YES;
-            break;
+            return YES;
         }
     }
-    if (!signatureVerified) {
+    return NO;
+}
+
+- (BOOL)signature:(NSData *)signature verifiesMLDSA65SigningInput:(NSData *)signingInput
+{
+    if (signature.length != AETHERPUSH_MLDSA65_SIGNATURE_BYTES || signingInput.length > AETHERPUSH_MLDSA65_MAXIMUM_MESSAGE_BYTES) {
         return NO;
     }
-
-    NSDictionary *payload = CodePushDecodeJSONObjectPart(parts[1]);
-    id signedContentHash = payload[ContentHashClaimKey];
-    return [signedContentHash isKindOfClass:[NSString class]]
-        && [signedContentHash isEqualToString:contentHash]
-        && CodePushIsSupportedClaimVersion(payload[ClaimVersionClaimKey]);
+    for (NSData *publicKey in _mlDsa65PublicKeys) {
+        int result = AetherPushMLDSA65Verify(signature.bytes, signature.length,
+                                             signingInput.bytes, signingInput.length,
+                                             publicKey.bytes, publicKey.length);
+        if (result == AETHERPUSH_MLDSA65_VALID) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
 @end

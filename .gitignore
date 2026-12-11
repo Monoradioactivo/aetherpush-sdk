@@ -134,6 +134,7 @@ gen/
 .gradle/
 build/
 */build/
+.cxx/
 
 # Local configuration file (sdk path, etc)
 local.properties

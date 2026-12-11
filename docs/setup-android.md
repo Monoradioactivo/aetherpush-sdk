@@ -7,6 +7,7 @@ In order to integrate CodePush into your Android project, please perform the fol
 
 ### Plugin Installation and Configuration for React Native 0.76 version and above (Android)
 
+The SDK builds a small native library, the ML-DSA-65 signature verifier, so the Android build needs the NDK version named by `ndkVersion` in your root `android/build.gradle`, and CMake. A New Architecture app already installs both. An app on React Native 0.81 or earlier with `newArchEnabled=false` does not, so install them in its build environment, for example with `sdkmanager "ndk;<ndkVersion>" "cmake;3.22.1"`.
 
 1. In your `android/app/build.gradle` file, add the `codepush.gradle` file as an additional build task definition to the end of the file:
 

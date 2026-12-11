@@ -28,7 +28,6 @@ final class CodePushReleaseVerifier {
     private static final int MAX_SIGNATURE_FILE_BYTES = 64 * 1024;
     private static final int MAX_NESTED_SIGNATURES = 8;
     private static final int MAX_NESTED_SIGNATURE_LENGTH = 16 * 1024;
-    private static final String RS256 = "RS256";
     private static final String RS256_JCA_ALGORITHM = "SHA256withRSA";
     private static final String SUPPORTED_CLAIM_VERSION_MAJOR = "1";
     private static final Pattern BASE64URL_SEGMENT = Pattern.compile("[A-Za-z0-9_-]+");
@@ -42,25 +41,28 @@ final class CodePushReleaseVerifier {
     private CodePushReleaseVerifier() {
     }
 
-    static void verify(File packageFolder, String computedHash, String announcedHash, CodePushKeyConfiguration keyConfiguration) {
-        String unverifiableReason = keyConfiguration.getUnverifiableReason();
-        if (unverifiableReason != null) {
-            throw new CodePushSignatureRejectedException(unverifiableReason);
+    static void verify(File packageFolder, final String computedHash, String announcedHash, final CodePushKeyConfiguration keyConfiguration) {
+        String rejectionReason = keyConfiguration.getRejectionReason();
+        if (rejectionReason != null) {
+            throw new CodePushSignatureRejectedException(rejectionReason);
         }
 
         if (!computedHash.equals(announcedHash)) {
             throw new CodePushSignatureRejectedException("The update contents do not match the announced package hash.");
         }
 
+        List<String> requiredAlgorithms = CodePushSignaturePolicy.requiredAlgorithms(keyConfiguration.getRsaKeys().size(), keyConfiguration.getMlDsa65Keys().size());
         String token = readSignatureToken(new File(CodePushUpdateUtils.getSignatureFilePath(packageFolder.getAbsolutePath())));
-        for (String candidate : collectCandidates(token)) {
-            if (candidateVerifies(candidate, keyConfiguration.getRsaKeys(), computedHash)) {
-                CodePushUtils.log("The update contents succeeded the code signing check.");
-                return;
+        String unsatisfiedAlgorithm = CodePushSignaturePolicy.unsatisfiedAlgorithm(requiredAlgorithms, collectCandidates(token), new CodePushSignaturePolicy.CandidateCheck() {
+            @Override
+            public boolean satisfies(String candidate, String algorithm) {
+                return candidateVerifies(candidate, algorithm, keyConfiguration, computedHash);
             }
+        });
+        if (unsatisfiedAlgorithm != null) {
+            throw new CodePushSignatureRejectedException("The update could not be verified because no " + unsatisfiedAlgorithm + " signature from a configured key covers its contents.");
         }
-
-        throw new CodePushSignatureRejectedException("The update could not be verified because no signature from a configured key covers its contents.");
+        CodePushUtils.log("The update contents succeeded the code signing check.");
     }
 
     private static String readSignatureToken(File signatureFile) {
@@ -158,7 +160,7 @@ final class CodePushReleaseVerifier {
         return candidates;
     }
 
-    private static boolean candidateVerifies(String candidate, List<RSAPublicKey> rsaKeys, String computedHash) {
+    private static boolean candidateVerifies(String candidate, String requiredAlgorithm, CodePushKeyConfiguration keyConfiguration, String computedHash) {
         String[] parts = splitCompactToken(candidate);
         if (parts == null) {
             return false;
@@ -169,12 +171,12 @@ final class CodePushReleaseVerifier {
             return false;
         }
         Object algorithm = header.opt("alg");
-        if (!(algorithm instanceof String) || !RS256.equals(algorithm)) {
+        if (!(algorithm instanceof String) || !requiredAlgorithm.equals(algorithm)) {
             return false;
         }
 
         byte[] signature = decodeBase64Url(parts[2]);
-        if (signature == null || !verifiesUnderAnyKey((parts[0] + "." + parts[1]).getBytes(ASCII), signature, rsaKeys)) {
+        if (signature == null || !signatureVerifies(requiredAlgorithm, (parts[0] + "." + parts[1]).getBytes(ASCII), signature, keyConfiguration)) {
             return false;
         }
 
@@ -189,7 +191,17 @@ final class CodePushReleaseVerifier {
         return !claims.has("claimVersion") || isSupportedClaimVersion(claims.opt("claimVersion"));
     }
 
-    private static boolean verifiesUnderAnyKey(byte[] signingInput, byte[] signature, List<RSAPublicKey> rsaKeys) {
+    private static boolean signatureVerifies(String algorithm, byte[] signingInput, byte[] signature, CodePushKeyConfiguration keyConfiguration) {
+        if (CodePushSignaturePolicy.RS256.equals(algorithm)) {
+            return signature.length > 0 && verifiesUnderAnyRsaKey(signingInput, signature, keyConfiguration.getRsaKeys());
+        }
+        if (CodePushSignaturePolicy.ML_DSA_65.equals(algorithm)) {
+            return CodePushMlDsa65.verifiesUnderAnyKey(signingInput, signature, keyConfiguration.getMlDsa65Keys());
+        }
+        return false;
+    }
+
+    private static boolean verifiesUnderAnyRsaKey(byte[] signingInput, byte[] signature, List<RSAPublicKey> rsaKeys) {
         for (RSAPublicKey rsaKey : rsaKeys) {
             Signature verifier;
             try {

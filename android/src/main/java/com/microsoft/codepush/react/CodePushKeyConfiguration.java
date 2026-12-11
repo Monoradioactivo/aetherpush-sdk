@@ -39,7 +39,7 @@ final class CodePushKeyConfiguration {
 
     private final boolean mVerificationEnabled;
     private final List<RSAPublicKey> mRsaKeys = new ArrayList<>();
-    private boolean mHoldsMlDsa65Key = false;
+    private final List<byte[]> mMlDsa65Keys = new ArrayList<>();
     private String mConfigurationError = null;
 
     private CodePushKeyConfiguration(boolean verificationEnabled) {
@@ -80,6 +80,10 @@ final class CodePushKeyConfiguration {
         return Collections.unmodifiableList(mRsaKeys);
     }
 
+    List<byte[]> getMlDsa65Keys() {
+        return Collections.unmodifiableList(mMlDsa65Keys);
+    }
+
     String getUnverifiableReason() {
         if (!mVerificationEnabled) {
             return null;
@@ -87,13 +91,18 @@ final class CodePushKeyConfiguration {
         if (mConfigurationError != null) {
             return "The public key configuration is invalid: " + mConfigurationError;
         }
-        if (mHoldsMlDsa65Key) {
-            return "An ML-DSA-65 public key is configured, and this SDK version cannot verify ML-DSA-65 signatures.";
-        }
-        if (mRsaKeys.isEmpty()) {
+        if (mRsaKeys.isEmpty() && mMlDsa65Keys.isEmpty()) {
             return "Signature verification is enabled but no public key is configured.";
         }
         return null;
+    }
+
+    String getRejectionReason() {
+        String unverifiableReason = getUnverifiableReason();
+        if (unverifiableReason != null || mMlDsa65Keys.isEmpty()) {
+            return unverifiableReason;
+        }
+        return CodePushMlDsa65.loadFailure();
     }
 
     private void addKey(String encodedKey, String legacyEntryName) {
@@ -139,8 +148,7 @@ final class CodePushKeyConfiguration {
         if (der.length != ML_DSA_65_SPKI_LENGTH || !startsWith(der, ML_DSA_65_SPKI_PREFIX)) {
             throw new InvalidKeyConfigurationException("an ML-DSA-65 public key has an unexpected encoding");
         }
-        mHoldsMlDsa65Key = true;
-        CodePushUtils.log("An ML-DSA-65 public key is configured. This SDK version cannot verify ML-DSA-65 signatures and rejects every update; a later SDK version adds ML-DSA-65 verification.");
+        mMlDsa65Keys.add(Arrays.copyOfRange(der, ML_DSA_65_SPKI_PREFIX.length, ML_DSA_65_SPKI_LENGTH));
     }
 
     private void recordError(String error) {
