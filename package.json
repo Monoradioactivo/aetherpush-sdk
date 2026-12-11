@@ -38,7 +38,7 @@
     "url": "https://github.com/Monoradioactivo/aetherpush-sdk"
   },
   "dependencies": {
-    "glob": "^7.1.7",
+    "glob": "^14.0.0",
     "hoist-non-react-statics": "^3.3.2",
     "inquirer": "^8.1.5",
     "plist": "^3.0.4",
