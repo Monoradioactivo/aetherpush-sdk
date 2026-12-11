@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.4.0...v1.5.0) (2026-12-11)
+
+
+### Features
+
+* **verifier:** verify ML-DSA-65 release signatures on iOS and Android ([#123](https://github.com/Monoradioactivo/aetherpush-sdk/issues/123)) ([a338d54](https://github.com/Monoradioactivo/aetherpush-sdk/commit/a338d5474666beedf8e071f53a08db852e5e390b))
+
 ## [1.4.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.3.3...v1.4.0) (2026-12-09)
 
 
