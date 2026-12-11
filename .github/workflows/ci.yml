@@ -62,6 +62,9 @@ jobs:
       - name: Commit provenance tests
         run: node --test .github/scripts/commit-provenance.test.mjs .github/scripts/ci-concurrency-head.test.mjs
 
+      - name: ML-DSA-65 verifier tests
+        run: node --test test/mldsa/vectors.test.mjs test/mldsa/vendored-tree.test.mjs test/mldsa/jvm.test.mjs
+
   android:
     name: Android (${{ matrix.sample }})
     runs-on: ubuntu-latest
@@ -124,6 +127,9 @@ jobs:
       - name: Install sample dependencies
         working-directory: samples/${{ matrix.sample }}
         run: npm ci
+
+      - name: iOS release verifier tests
+        run: node --test test/mldsa/ios-verifier.test.mjs
 
       - name: Install pods
         working-directory: samples/${{ matrix.sample }}

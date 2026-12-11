@@ -12,11 +12,14 @@ Pod::Spec.new do |s|
   s.source         = { :git => 'https://github.com/Monoradioactivo/aetherpush-sdk.git', :tag => "v#{s.version}"}
   s.ios.deployment_target = '15.5'
   s.tvos.deployment_target = '15.5'
-  s.preserve_paths = '*.js'
+  s.preserve_paths = ['*.js', 'native/mldsa-native/**/*']
   s.library        = 'z'
-  s.source_files = 'ios/CodePush/*.{h,m,mm}'
+  s.source_files = ['ios/CodePush/*.{h,m,mm}', 'native/aether-mldsa65/aether_mldsa65.{c,h}']
   s.public_header_files = ['ios/CodePush/CodePush.h']
-  s.pod_target_xcconfig = { "DEFINES_MODULE" => "YES" }
+  s.pod_target_xcconfig = {
+    "DEFINES_MODULE" => "YES",
+    "HEADER_SEARCH_PATHS" => "\"${PODS_TARGET_SRCROOT}/native/mldsa-native/mldsa\""
+  }
 
   # Note: Even though there are copy/pasted versions of some of these dependencies in the repo,
   # we explicitly let CocoaPods pull in the versions below so all dependencies are resolved and

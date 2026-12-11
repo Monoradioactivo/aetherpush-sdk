@@ -31,3 +31,7 @@
 
 # Can't find referenced class org.bouncycastle.**
 -dontwarn com.nimbusds.jose.**
+
+-keepclasseswithmembernames,includedescriptorclasses class com.microsoft.codepush.react.CodePushMlDsa65 {
+    native <methods>;
+}
