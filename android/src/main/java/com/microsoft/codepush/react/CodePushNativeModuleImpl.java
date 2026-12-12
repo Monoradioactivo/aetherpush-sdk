@@ -46,8 +46,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 
-// Shared implementation for both architectures. The per-architecture
-// CodePushNativeModule subclasses (src/newarch and src/oldarch) delegate to this.
 @OptIn(markerClass = UnstableReactNativeAPI.class)
 public class CodePushNativeModuleImpl {
     static final String NAME = "CodePush";
@@ -104,8 +102,6 @@ public class CodePushNativeModuleImpl {
     private void loadBundleLegacy() {
         final Activity currentActivity = mReactApplicationContext.getCurrentActivity();
         if (currentActivity == null) {
-            // The currentActivity can be null if it is backgrounded / destroyed, so we simply
-            // no-op to prevent any null pointer exceptions.
             return;
         }
         mCodePush.invalidateCurrentInstance();
@@ -118,8 +114,6 @@ public class CodePushNativeModuleImpl {
         });
     }
 
-    // Use reflection to find and set the appropriate fields on ReactInstanceManager. See #556 for a proposal for a less brittle way
-    // to approach this.
     private void setJSBundle(ReactInstanceManager instanceManager, String latestJSBundleFile) throws IllegalAccessException {
         try {
             JSBundleLoader latestJSBundleLoader;
@@ -138,8 +132,6 @@ public class CodePushNativeModuleImpl {
         }
     }
 
-    // Use reflection to find and set the appropriate fields on ReactHostDelegate. See #556 for a proposal for a less brittle way
-    // to approach this.
     private void setJSBundle(ReactHostDelegate reactHostDelegate, String latestJSBundleFile) throws IllegalAccessException {
         try {
             JSBundleLoader latestJSBundleLoader;
@@ -154,7 +146,6 @@ public class CodePushNativeModuleImpl {
             bundleLoaderField.set(reactHostDelegate, latestJSBundleLoader);
         }
         catch (NoSuchFieldException noSuchFileFound) {
-            // Ignore this error for Expo
         }
         catch (Exception e) {
             CodePushUtils.log("Unable to set JSBundle of ReactHostDelegate - CodePush may not support this version of React Native");
@@ -165,7 +156,6 @@ public class CodePushNativeModuleImpl {
     private void loadBundle() {
         clearLifecycleEventListener();
 
-        // ReactNative core components are changed on new architecture.
         if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
             try {
                 DevSupportManager devSupportManager = null;
@@ -177,13 +167,10 @@ public class CodePushNativeModuleImpl {
 
                 mCodePush.clearDebugCacheIfNeeded(isLiveReloadEnabled);
             } catch(Exception e) {
-                // If we got error in out reflection we should clear debug cache anyway.
                 mCodePush.clearDebugCacheIfNeeded(false);
             }
 
             try {
-                // #1) Get the ReactHost instance, which is what includes the
-                //     logic to reload the current React context.
                 final ReactHost reactHost = resolveReactHost();
                 if (reactHost == null) {
                     loadBundleLegacy();
@@ -196,7 +183,6 @@ public class CodePushNativeModuleImpl {
                     if (reactHost instanceof ReactHostImpl) {
                         ReactHostDelegate delegate = getReactHostDelegate((ReactHostImpl) reactHost);
                         if (delegate != null) {
-                            // #2) Update the locally stored JS bundle file path
                             setJSBundle(delegate, latestJSBundleFile);
                         }
                     }
@@ -204,19 +190,14 @@ public class CodePushNativeModuleImpl {
                     CodePushUtils.log("Exception setJSBundle: " + e.getMessage());
                 }
 
-                // #3) Get the context creation method
                 try {
                     reactHost.reload("CodePush triggers reload");
                     mCodePush.initializeUpdateAfterRestart();
                 } catch (Exception e) {
-                    // The recreation method threw an unknown exception
-                    // so just simply fallback to restarting the Activity (if it exists)
                     loadBundleLegacy();
                 }
 
             } catch (Exception e) {
-                // Our reflection logic failed somewhere
-                // so fall back to restarting the Activity (if it exists)
                 CodePushUtils.log("Failed to load the bundle, falling back to restarting the Activity (if it exists). " + e.getMessage());
                 loadBundleLegacy();
             }
@@ -233,13 +214,10 @@ public class CodePushNativeModuleImpl {
 
                 mCodePush.clearDebugCacheIfNeeded(isLiveReloadEnabled);
             } catch(Exception e) {
-                // If we got error in out reflection we should clear debug cache anyway.
                 mCodePush.clearDebugCacheIfNeeded(false);
             }
 
             try {
-                // #1) Get the ReactInstanceManager instance, which is what includes the
-                //     logic to reload the current React context.
                 final ReactInstanceManager instanceManager = resolveInstanceManager();
                 if (instanceManager == null) {
                     return;
@@ -247,32 +225,22 @@ public class CodePushNativeModuleImpl {
 
                 String latestJSBundleFile = mCodePush.getJSBundleFileInternal(mCodePush.getAssetsBundleFileName());
 
-                // #2) Update the locally stored JS bundle file path
                 setJSBundle(instanceManager, latestJSBundleFile);
 
-                // #3) Get the context creation method and fire it on the UI thread (which RN enforces)
                 new Handler(Looper.getMainLooper()).post(new Runnable() {
                     @Override
                     public void run() {
                         try {
-                            // We don't need to resetReactRootViews anymore
-                            // due the issue https://github.com/facebook/react-native/issues/14533
-                            // has been fixed in RN 0.46.0
-                            //resetReactRootViews(instanceManager);
 
                             instanceManager.recreateReactContextInBackground();
                             mCodePush.initializeUpdateAfterRestart();
                         } catch (Exception e) {
-                            // The recreation method threw an unknown exception
-                            // so just simply fallback to restarting the Activity (if it exists)
                             loadBundleLegacy();
                         }
                     }
                 });
 
             } catch (Exception e) {
-                // Our reflection logic failed somewhere
-                // so fall back to restarting the Activity (if it exists)
                 CodePushUtils.log("Failed to load the bundle, falling back to restarting the Activity (if it exists). " + e.getMessage());
                 loadBundleLegacy();
             }
@@ -298,9 +266,6 @@ public class CodePushNativeModuleImpl {
         return false;
     }
 
-    // This workaround has been implemented in order to fix https://github.com/facebook/react-native/issues/14533
-    // resetReactRootViews allows to call recreateReactContextInBackground without any exceptions
-    // This fix also relates to https://github.com/microsoft/react-native-code-push/issues/878
     private void resetReactRootViews(ReactInstanceManager instanceManager) throws NoSuchFieldException, IllegalAccessException {
         Field mAttachedRootViewsField = instanceManager.getClass().getDeclaredField("mAttachedRootViews");
         mAttachedRootViewsField.setAccessible(true);
@@ -313,14 +278,12 @@ public class CodePushNativeModuleImpl {
     }
 
     private void clearLifecycleEventListener() {
-        // Remove LifecycleEventListener to prevent infinite restart loop
         if (mLifecycleEventListener != null) {
             mReactApplicationContext.removeLifecycleEventListener(mLifecycleEventListener);
             mLifecycleEventListener = null;
         }
     }
 
-    // Use reflection to find the ReactInstanceManager. See #556 for a proposal for a less brittle way to approach this.
     private ReactInstanceManager resolveInstanceManager() throws NoSuchFieldException, IllegalAccessException {
         ReactInstanceManager instanceManager = CodePush.getReactInstanceManager();
         if (instanceManager != null) {
@@ -612,7 +575,6 @@ public class CodePushNativeModuleImpl {
             configMap.putString("deploymentKey", mCodePush.getDeploymentKey());
             configMap.putString("serverUrl", mCodePush.getServerUrl());
 
-            // The binary hash may be null in debug builds
             if (mBinaryContentsHash != null) {
                 configMap.putString(CodePushConstants.PACKAGE_HASH_KEY, mBinaryContentsHash);
             }
@@ -644,12 +606,8 @@ public class CodePushNativeModuleImpl {
                     }
 
                     if (updateState == CodePushUpdateState.PENDING.getValue() && !currentUpdateIsPending) {
-                        // The caller wanted a pending update
-                        // but there isn't currently one.
                         promise.resolve(null);
                     } else if (updateState == CodePushUpdateState.RUNNING.getValue() && currentUpdateIsPending) {
-                        // The caller wants the running update, but the current
-                        // one is pending, so we need to grab the previous.
                         JSONObject previousPackage = mUpdateManager.getPreviousPackage();
 
                         if (previousPackage == null) {
@@ -659,23 +617,14 @@ public class CodePushNativeModuleImpl {
 
                         promise.resolve(CodePushUtils.convertJsonObjectToWritable(previousPackage));
                     } else {
-                        // The current package satisfies the request:
-                        // 1) Caller wanted a pending, and there is a pending update
-                        // 2) Caller wanted the running update, and there isn't a pending
-                        // 3) Caller wants the latest update, regardless if it's pending or not
                         if (mCodePush.isRunningBinaryVersion()) {
-                            // This only matters in Debug builds. Since we do not clear "outdated" updates,
-                            // we need to indicate to the JS side that somehow we have a current update on
-                            // disk that is not actually running.
                             CodePushUtils.setJSONValueForKey(currentPackage, "_isDebugOnly", true);
                         }
 
-                        // Enable differentiating pending vs. non-pending updates
                         CodePushUtils.setJSONValueForKey(currentPackage, "isPending", currentUpdateIsPending);
                         promise.resolve(CodePushUtils.convertJsonObjectToWritable(currentPackage));
                     }
                 } catch (CodePushMalformedDataException e) {
-                    // We need to recover the app in case 'codepush.json' is corrupted
                     CodePushUtils.log(e.getMessage());
                     clearUpdates();
                     promise.resolve(null);
@@ -928,8 +877,6 @@ public class CodePushNativeModuleImpl {
         }
     }
 
-    // Replaces the current bundle with the one downloaded from removeBundleUrl.
-    // It is only to be used during tests. No-ops if the test configuration flag is not set.
     public void downloadAndReplaceCurrentBundle(String remoteBundleUrl) {
         try {
             if (mCodePush.isUsingTestConfiguration()) {
@@ -944,41 +891,26 @@ public class CodePushNativeModuleImpl {
         }
     }
 
-    /**
-     * This method clears CodePush's downloaded updates.
-     * It is needed to switch to a different deployment if the current deployment is more recent.
-     * Note: we don’t recommend to use this method in scenarios other than that (CodePush will call
-     * this method automatically when needed in other cases) as it could lead to unpredictable
-     * behavior.
-     */
     public void clearUpdates() {
         CodePushUtils.log("Clearing updates.");
         mCodePush.clearUpdates();
     }
 
     public void addListener(String eventName) {
-        // Set up any upstream listeners or background tasks as necessary
     }
 
     public void removeListeners(int count) {
-        // Remove upstream listeners, stop unnecessary background tasks
     }
 
     public ReactHostDelegate getReactHostDelegate(ReactHostImpl reactHostImpl) {
-        // The field holding the delegate is named differently across React Native
-        // versions: RN 0.76+ declares it as "mReactHostDelegate", while earlier
-        // New Architecture builds used "reactHostDelegate". Probe both so restartApp()
-        // can swap the JS bundle instead of silently reloading the stale one.
         String[] candidateFieldNames = { "mReactHostDelegate", "reactHostDelegate" };
         for (String fieldName : candidateFieldNames) {
             try {
                 Field field = reactHostImpl.getClass().getDeclaredField(fieldName);
                 field.setAccessible(true);
 
-                // Get the value of the field for the provided instance
                 return (ReactHostDelegate) field.get(reactHostImpl);
             } catch (NoSuchFieldException e) {
-                // Field name not present on this RN version - try the next candidate.
             } catch (IllegalAccessException e) {
                 e.printStackTrace();
                 return null;

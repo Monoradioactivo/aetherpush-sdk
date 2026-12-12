@@ -6,8 +6,6 @@ import log from "./logging";
 import nativeConstants from "./native-constants";
 import hoistStatics from 'hoist-non-react-statics';
 
-// On the New Architecture the native module is a TurboModule, resolved via
-// TurboModuleRegistry. Fall back to NativeModules for the legacy bridge.
 const ReactNative = require("react-native");
 let NativeCodePush =
   (ReactNative.TurboModuleRegistry && ReactNative.TurboModuleRegistry.get("CodePush")) ||
@@ -97,7 +95,6 @@ async function getUpdateMetadata(updateState) {
 }
 
 function getPromisifiedSdk(requestFetchAdapter, config) {
-  // Use dynamically overridden AcquisitionSdk during tests.
   const sdk = new module.exports.AcquisitionSdk(requestFetchAdapter, { ...config, serverPathMode });
   sdk.queryUpdateWithCurrentPackage = (queryPackage) => {
     return new Promise((resolve, reject) => {
@@ -138,8 +135,6 @@ function getPromisifiedSdk(requestFetchAdapter, config) {
   return sdk;
 }
 
-// This ensures that notifyApplicationReadyInternal is only called once
-// in the lifetime of this module instance.
 const notifyApplicationReady = (() => {
   let notifyApplicationReadyPromise;
   return () => {
@@ -154,7 +149,7 @@ const notifyApplicationReady = (() => {
 async function notifyApplicationReadyInternal() {
   await NativeCodePush.notifyApplicationReady();
   const statusReport = await NativeCodePush.getNewStatusReport();
-  statusReport && tryReportStatus(statusReport); // Don't wait for this to complete.
+  statusReport && tryReportStatus(statusReport);
 
   return statusReport;
 }
@@ -172,7 +167,7 @@ async function tryReportStatus(statusReport, retryOnAppResume) {
       }
 
       const sdk = getPromisifiedSdk(requestFetchAdapter, config);
-      await sdk.reportStatusDeploy(/* deployedPackage */ null, /* status */ null, previousLabelOrAppVersion, previousDeploymentKey);
+      await sdk.reportStatusDeploy(null, null, previousLabelOrAppVersion, previousDeploymentKey);
     } else {
       const label = statusReport.package.label;
       if (statusReport.status === "DeploymentSucceeded") {
@@ -192,7 +187,6 @@ async function tryReportStatus(statusReport, retryOnAppResume) {
   } catch (e) {
     log(`Report status failed: ${JSON.stringify(statusReport)}`);
     NativeCodePush.saveStatusReportForRetry(statusReport);
-    // Try again when the app resumes
     if (!retryOnAppResume) {
       const resumeListener = AppState.addEventListener("change", async (newState) => {
         if (newState !== "active") return;
@@ -274,7 +268,6 @@ function validateRollbackRetryOptions(rollbackRetryOptions) {
 
 var testConfig;
 
-// This function is only used for tests. Replaces the default SDK, configuration and native bridge
 function setUpTestDependencies(testSdk, providedTestConfig, testNativeBridge) {
   if (testSdk) module.exports.AcquisitionSdk = testSdk;
   if (providedTestConfig) testConfig = providedTestConfig;
@@ -285,8 +278,6 @@ async function restartApp(onlyIfUpdateIsPending = false) {
   NativeCodePush.restartApp(onlyIfUpdateIsPending);
 }
 
-// This function allows only one syncInternal operation to proceed at any given time.
-// Parallel calls to sync() while one is ongoing yields CodePush.SyncStatus.SYNC_IN_PROGRESS.
 const sync = (() => {
   let syncInProgress = false;
   const setSyncCompleted = () => { syncInProgress = false; };
@@ -330,15 +321,6 @@ const sync = (() => {
   };
 })();
 
-/*
- * The syncInternal method provides a simple, one-line experience for
- * incorporating the check, download and installation of an update.
- *
- * It simply composes the existing API methods together and adds additional
- * support for respecting mandatory updates, ignoring previously failed
- * releases, and displaying a standard confirmation UI to the end-user
- * when an update is available.
- */
 async function syncInternal(options = {}, syncStatusChangeCallback, downloadProgressCallback, handleBinaryVersionMismatchCallback) {
   resolveServerPathMode(options.serverPathMode);
   let resolvedInstallMode;
@@ -402,7 +384,6 @@ async function syncInternal(options = {}, syncStatusChangeCallback, downloadProg
       syncStatusChangeCallback(CodePush.SyncStatus.DOWNLOADING_PACKAGE);
       const localPackage = await remotePackage.download(downloadProgressCallback);
 
-      // Determine the correct install mode based on whether the update is mandatory or not.
       resolvedInstallMode = localPackage.isMandatory ? syncOptions.mandatoryInstallMode : syncOptions.installMode;
 
       syncStatusChangeCallback(CodePush.SyncStatus.INSTALLING_UPDATE);
@@ -429,8 +410,6 @@ async function syncInternal(options = {}, syncStatusChangeCallback, downloadProg
         return CodePush.SyncStatus.UP_TO_DATE;
       }
     } else if (syncOptions.updateDialog) {
-      // updateDialog supports any truthy value (e.g. true, "goo", 12),
-      // but we should treat a non-object value as just the default dialog
       if (typeof syncOptions.updateDialog !== "object") {
         syncOptions.updateDialog = CodePush.DEFAULT_UPDATE_DIALOG;
       } else {
@@ -449,8 +428,6 @@ async function syncInternal(options = {}, syncStatusChangeCallback, downloadProg
         } else {
           message = syncOptions.updateDialog.optionalUpdateMessage;
           installButtonText = syncOptions.updateDialog.optionalInstallButtonLabel;
-          // Since this is an optional update, add a button
-          // to allow the end-user to ignore it
           dialogButtons.push({
             text: syncOptions.updateDialog.optionalIgnoreButtonLabel,
             onPress: () => {
@@ -460,8 +437,6 @@ async function syncInternal(options = {}, syncStatusChangeCallback, downloadProg
           });
         }
         
-        // Since the install button should be placed to the 
-        // right of any other button, add it last
         dialogButtons.push({
           text: installButtonText,
           onPress:() => {
@@ -470,8 +445,6 @@ async function syncInternal(options = {}, syncStatusChangeCallback, downloadProg
           }
         })
 
-        // If the update has a description, and the developer
-        // explicitly chose to display it, then set that as the message
         if (syncOptions.updateDialog.appendReleaseDescription && remotePackage.description) {
           message += `${syncOptions.updateDialog.descriptionPrefix} ${remotePackage.description}`;
         }
@@ -555,8 +528,6 @@ function codePushify(options = {}) {
       render() {
         const props = {...this.props};
 
-        // We can set ref property on class components only (not stateless)
-        // Check it by render method
         if (RootComponent.prototype && RootComponent.prototype.render) {
           props.ref = this.rootComponentRef;
         }
@@ -569,17 +540,12 @@ function codePushify(options = {}) {
   }
 
   if (typeof options === "function") {
-    // Infer that the root component was directly passed to us.
     return decorator(options);
   } else {
     return decorator;
   }
 }
 
-// If the "NativeCodePush" variable isn't defined, then
-// the app didn't properly install the native module,
-// and therefore, it doesn't make sense initializing
-// the JS interface when it wouldn't work anyways.
 if (NativeCodePush) {
   CodePush = codePushify;
   Object.assign(CodePush, {
@@ -598,19 +564,17 @@ if (NativeCodePush) {
     allowRestart: NativeCodePush.allow,
     clearUpdates: NativeCodePush.clearUpdates,
     InstallMode: {
-      IMMEDIATE: NativeCodePushConstants.codePushInstallModeImmediate, // Restart the app immediately
-      ON_NEXT_RESTART: NativeCodePushConstants.codePushInstallModeOnNextRestart, // Don't artificially restart the app. Allow the update to be "picked up" on the next app restart
-      ON_NEXT_RESUME: NativeCodePushConstants.codePushInstallModeOnNextResume, // Restart the app the next time it is resumed from the background
-      ON_NEXT_SUSPEND: NativeCodePushConstants.codePushInstallModeOnNextSuspend // Restart the app _while_ it is in the background,
-      // but only after it has been in the background for "minimumBackgroundDuration" seconds (0 by default),
-      // so that user context isn't lost unless the app suspension is long enough to not matter
+      IMMEDIATE: NativeCodePushConstants.codePushInstallModeImmediate,
+      ON_NEXT_RESTART: NativeCodePushConstants.codePushInstallModeOnNextRestart,
+      ON_NEXT_RESUME: NativeCodePushConstants.codePushInstallModeOnNextResume,
+      ON_NEXT_SUSPEND: NativeCodePushConstants.codePushInstallModeOnNextSuspend
     },
     SyncStatus: {
-      UP_TO_DATE: 0, // The running app is up-to-date
-      UPDATE_INSTALLED: 1, // The app had an optional/mandatory update that was successfully downloaded and is about to be installed.
-      UPDATE_IGNORED: 2, // The app had an optional update and the end-user chose to ignore it
+      UP_TO_DATE: 0,
+      UPDATE_INSTALLED: 1,
+      UPDATE_IGNORED: 2,
       UNKNOWN_ERROR: 3,
-      SYNC_IN_PROGRESS: 4, // There is an ongoing "sync" operation in progress.
+      SYNC_IN_PROGRESS: 4,
       CHECKING_FOR_UPDATE: 5,
       AWAITING_USER_ACTION: 6,
       DOWNLOADING_PACKAGE: 7,

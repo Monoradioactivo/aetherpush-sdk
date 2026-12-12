@@ -25,8 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
 
-// `implements ReactPackage` is redundant (BaseReactPackage already implements it),
-// but the RN CLI's package-class detection regex looks for that literal text.
 public class CodePush extends BaseReactPackage implements ReactPackage {
     private static final Object LOCK = new Object();
     private static volatile CodePush mCurrentInstance;
@@ -49,12 +47,10 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
 
     private String mAssetsBundleFileName;
 
-    // Helper classes.
     private CodePushUpdateManager mUpdateManager;
     private CodePushTelemetryManager mTelemetryManager;
     private SettingsManager mSettingsManager;
 
-    // Config properties.
     private String mDeploymentKey;
     private static String mServerUrl = "https://api.aetherpush.com/";
 
@@ -80,10 +76,6 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     public CodePush() {
     }
 
-    // Context-only constructor used by autolinking's packageInstance. Initializes
-    // eagerly (reading the deployment key from strings.xml) so the static
-    // getJSBundleFile(), which runs at app startup before any module is requested,
-    // finds an initialized instance.
     public CodePush(Context context) {
         ensureInitialized(context);
     }
@@ -137,9 +129,6 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         }
     }
 
-    // Lazily initialize a no-arg-constructed package the first time the native
-    // module is requested. Reads the deployment key from strings.xml (as it already
-    // does for the server URL and public key) and infers debug mode from the app.
     private synchronized void ensureInitialized(Context context) {
         if (mUpdateManager != null) {
             return;
@@ -221,10 +210,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     public void clearDebugCacheIfNeeded(boolean isLiveReloadEnabled) {
-        // for checking if we use LiveReload mode. In this case we should not remove ReactNativeDevBundle.js file
-        // because we get error with trying to get this after reloading. Issue: https://github.com/microsoft/react-native-code-push/issues/1272
         if (mIsDebugMode && mSettingsManager.isPendingUpdate(null) && !isLiveReloadEnabled) {
-            // This needs to be kept in sync with https://github.com/facebook/react-native/blob/master/ReactAndroid/src/main/java/com/facebook/react/devsupport/DevSupportManager.java#L78
             File cachedDevBundle = new File(mContext.getFilesDir(), "ReactNativeDevBundle.js");
             if (cachedDevBundle.exists()) {
                 cachedDevBundle.delete();
@@ -256,8 +242,6 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         try {
             String packageName = this.mContext.getPackageName();
             int codePushApkBuildTimeId = this.mContext.getResources().getIdentifier(CodePushConstants.CODE_PUSH_APK_BUILD_TIME_KEY, "string", packageName);
-            // replace double quotes needed for correct restoration of long value from strings.xml
-            // https://github.com/microsoft/cordova-plugin-code-push/issues/264
             String codePushApkBuildTime = this.mContext.getResources().getString(codePushApkBuildTimeId).replaceAll("\"","");
             return Long.parseLong(codePushApkBuildTime);
         } catch (Exception e) {
@@ -548,7 +532,6 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         CodePush.sNeedToReportRollback = needToReportRollback;
     }
 
-    /* The below 3 methods are used for running tests.*/
     public static boolean isUsingTestConfiguration() {
         return sTestConfigurationFlag;
     }
@@ -622,23 +605,21 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     public ReactModuleInfoProvider getReactModuleInfoProvider() {
         return () -> {
             Map<String, ReactModuleInfo> moduleInfos = new HashMap<>();
-            // CodePush is a codegen TurboModule (implements NativeCodePushSpec).
             moduleInfos.put("CodePush", new ReactModuleInfo(
                 "CodePush",
                 CodePushNativeModule.class.getName(),
-                false, // canOverrideExistingModule
-                false, // needsEagerInit
-                false, // isCxxModule
-                true   // isTurboModule
+                false,
+                false,
+                false,
+                true
             ));
-            // CodePushDialog is still a legacy module, handled via the interop layer.
             moduleInfos.put("CodePushDialog", new ReactModuleInfo(
                 "CodePushDialog",
                 CodePushDialog.class.getName(),
-                false, // canOverrideExistingModule
-                false, // needsEagerInit
-                false, // isCxxModule
-                false  // isTurboModule
+                false,
+                false,
+                false,
+                false
             ));
             return moduleInfos;
         };
