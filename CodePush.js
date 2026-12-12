@@ -3,6 +3,7 @@ import { Alert } from "./AlertAdapter";
 import requestFetchAdapter from "./request-fetch-adapter";
 import { AppState, Platform } from "react-native";
 import log from "./logging";
+import nativeConstants from "./native-constants";
 import hoistStatics from 'hoist-non-react-statics';
 
 // On the New Architecture the native module is a TurboModule, resolved via
@@ -12,12 +13,7 @@ let NativeCodePush =
   (ReactNative.TurboModuleRegistry && ReactNative.TurboModuleRegistry.get("CodePush")) ||
   ReactNative.NativeModules.CodePush;
 
-// TurboModules expose native constants through getConstants(); the legacy bridge
-// merges them onto the module object. Read whichever is available.
-const NativeCodePushConstants =
-  NativeCodePush && typeof NativeCodePush.getConstants === "function"
-    ? NativeCodePush.getConstants()
-    : NativeCodePush;
+const NativeCodePushConstants = nativeConstants(NativeCodePush);
 
 const PackageMixins = require("./package-mixins")(NativeCodePush);
 

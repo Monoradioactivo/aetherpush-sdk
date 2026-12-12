@@ -65,6 +65,9 @@ jobs:
       - name: ML-DSA-65 verifier tests
         run: node --test test/mldsa/vectors.test.mjs test/mldsa/vendored-tree.test.mjs test/mldsa/jvm.test.mjs
 
+      - name: SDK JavaScript unit tests
+        run: node --test test/js/package-mixins.test.mjs
+
   android:
     name: Android (${{ matrix.sample }})
     runs-on: ubuntu-latest
