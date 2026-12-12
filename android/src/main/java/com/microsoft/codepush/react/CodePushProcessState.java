@@ -21,6 +21,7 @@ final class CodePushProcessState {
 
     private static final AtomicLong sStorageEpoch = new AtomicLong();
     private static final AtomicBoolean sBinaryIdentityChecked = new AtomicBoolean(false);
+    private static final AtomicBoolean sRestartChecked = new AtomicBoolean(false);
     private static volatile boolean sUpdateStorageUnavailable = false;
     private static volatile String sLoadedPackageHash = null;
 
@@ -29,6 +30,10 @@ final class CodePushProcessState {
 
     static boolean claimBinaryIdentityCheck() {
         return sBinaryIdentityChecked.compareAndSet(false, true);
+    }
+
+    static boolean claimRestartCheck() {
+        return sRestartChecked.compareAndSet(false, true);
     }
 
     static long currentStorageEpoch() {

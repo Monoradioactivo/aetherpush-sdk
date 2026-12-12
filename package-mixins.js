@@ -1,6 +1,7 @@
-import { NativeEventEmitter } from "react-native";
+import { NativeEventEmitter, Platform } from "react-native";
 import { AcquisitionStatus } from "./acquisition-sdk";
 import log from "./logging";
+import nativeConstants from "./native-constants";
 
 const SIGNATURE_REJECTED_CODE = "CodePushSignatureRejected";
 const INVALID_UPDATE_CODE = "CodePushInvalidUpdate";
@@ -10,6 +11,11 @@ const LONGEST_INVALID_DOWNLOAD_PAUSE_MS = 24 * 60 * 60 * 1000;
 const PACKAGE_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 module.exports = (NativeCodePush) => {
+  const constants = nativeConstants(NativeCodePush);
+  const exposesConstantsAsProperties = Boolean(NativeCodePush) && NativeCodePush.codePushInstallModeImmediate !== undefined;
+  const restartsInProcess = Platform.OS !== "android"
+    || exposesConstantsAsProperties
+    || constants.codePushInProcessRestartSupported === true;
   const invalidDownloads = new Map();
 
   const pauseAfter = (count) => {
@@ -98,20 +104,25 @@ module.exports = (NativeCodePush) => {
   };
 
   const local = {
-    async install(installMode = NativeCodePush.codePushInstallModeOnNextRestart, minimumBackgroundDuration = 0, updateInstalledCallback) {
+    async install(installMode = constants.codePushInstallModeOnNextRestart, minimumBackgroundDuration = 0, updateInstalledCallback) {
       const localPackage = this;
-      const localPackageCopy = Object.assign({}, localPackage); // In dev mode, React Native deep freezes any object queued over the bridge
-      await NativeCodePush.installUpdate(localPackageCopy, installMode, minimumBackgroundDuration);
+      const unfrozenPackageCopy = Object.assign({}, localPackage);
+      const isImmediate = installMode == constants.codePushInstallModeImmediate;
+      const restartsNow = isImmediate && restartsInProcess;
+      const nativeInstallMode = isImmediate && !restartsInProcess
+        ? constants.codePushInstallModeOnNextRestart
+        : installMode;
+      await NativeCodePush.installUpdate(unfrozenPackageCopy, nativeInstallMode, minimumBackgroundDuration);
       updateInstalledCallback && updateInstalledCallback();
-      if (installMode == NativeCodePush.codePushInstallModeImmediate) {
+      if (restartsNow) {
         NativeCodePush.restartApp(false);
       } else {
         NativeCodePush.clearPendingRestart();
-        localPackage.isPending = true; // Mark the package as pending since it hasn't been applied yet
+        localPackage.isPending = true;
       }
     },
 
-    isPending: false // A local package wouldn't be pending until it was installed
+    isPending: false
   };
 
   return { local, remote };
