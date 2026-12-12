@@ -43,10 +43,9 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
 
     private static boolean sIsRunningBinaryVersion = false;
     private static boolean sNeedToReportRollback = false;
+    private static volatile boolean sDidUpdate = false;
     private static boolean sTestConfigurationFlag = false;
     private static String sAppVersion = null;
-
-    private boolean mDidUpdate = false;
 
     private String mAssetsBundleFileName;
 
@@ -123,7 +122,19 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         if (serverUrlFromStrings != null) mServerUrl = serverUrlFromStrings;
 
         clearDebugCacheIfNeeded(false);
-        initializeUpdateAfterRestart();
+        runRestartCheckOncePerProcess();
+    }
+
+    private void runRestartCheckOncePerProcess() {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            if (CodePushProcessState.claimRestartCheck()) {
+                initializeUpdateAfterRestart();
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     // Lazily initialize a no-arg-constructed package the first time the native
@@ -222,7 +233,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     public boolean didUpdate() {
-        return mDidUpdate;
+        return sDidUpdate;
     }
 
     public String getAppVersion() {
@@ -330,7 +341,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
                 return packageFilePath;
             }
 
-            this.mDidUpdate = false;
+            sDidUpdate = false;
             if (!this.mIsDebugMode || hasBinaryVersionChanged(packageMetadata)) {
                 this.clearUpdates();
             }
@@ -391,7 +402,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     void initializeUpdateAfterRestart() {
-        mDidUpdate = false;
+        sDidUpdate = false;
 
         ReentrantLock lock = CodePushProcessState.LOCK;
         lock.lock();
@@ -439,7 +450,7 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
                 CodePushUtils.log("Update did not finish loading the last time, rolling back to a previous version.");
                 sNeedToReportRollback = rollbackPackage();
             } else {
-                mDidUpdate = true;
+                sDidUpdate = true;
                 mSettingsManager.savePendingUpdate(pendingHash, true);
             }
         } finally {

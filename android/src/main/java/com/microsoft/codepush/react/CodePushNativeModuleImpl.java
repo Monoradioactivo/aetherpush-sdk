@@ -96,6 +96,7 @@ public class CodePushNativeModuleImpl {
         constants.put("codePushUpdateStateRunning", CodePushUpdateState.RUNNING.getValue());
         constants.put("codePushUpdateStatePending", CodePushUpdateState.PENDING.getValue());
         constants.put("codePushUpdateStateLatest", CodePushUpdateState.LATEST.getValue());
+        constants.put("codePushInProcessRestartSupported", true);
 
         return constants;
     }

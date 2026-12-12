@@ -1,15 +1,6 @@
 import type {TurboModule} from 'react-native';
 import {TurboModuleRegistry} from 'react-native';
 
-/**
- * Frozen JS-to-native contract for the Aether SDK (M2).
- *
- * This Codegen spec is the typed boundary the native TurboModule implements. It
- * mirrors the method surface the bridge module already exports, so the migration
- * can move the implementation without changing what JS calls. Complex payloads
- * (packages, status reports, configuration) are typed as Object here; their shape
- * is validated in the JS layer, as it is today.
- */
 export interface Spec extends TurboModule {
   getConstants(): {
     codePushInstallModeImmediate: number;
@@ -19,6 +10,7 @@ export interface Spec extends TurboModule {
     codePushUpdateStateRunning: number;
     codePushUpdateStatePending: number;
     codePushUpdateStateLatest: number;
+    codePushInProcessRestartSupported?: boolean;
   };
 
   allow(): Promise<void>;
