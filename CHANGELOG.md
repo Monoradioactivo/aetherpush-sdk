@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.2](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.1...v1.5.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **sdk:** apply in-process updates without rolling back under the New Architecture ([#126](https://github.com/Monoradioactivo/aetherpush-sdk/issues/126)) ([968e733](https://github.com/Monoradioactivo/aetherpush-sdk/commit/968e73345e1207021b10c5ba59f0168dfd58669e))
+
 ## [1.5.1](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.0...v1.5.1) (2026-12-11)
 
 
