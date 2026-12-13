@@ -164,8 +164,9 @@ To add a post-quantum key without cutting off installed apps, follow this order
 2. Sign every release with both keys (`aether release-react <appName>
    <platform> --privateKeyPath rsa.pem --privateKeyPath mldsa.pem`, CLI 0.17.0
    or later on Node.js 24.6.0 or later). Installed binaries keep verifying the
-   RSA signature. The `aetherpush-deploy-action` GitHub Action passes a single
-   key, so it cannot sign with both yet.
+   RSA signature. The `aetherpush-deploy-action` GitHub Action signs with both
+   keys from v0.8.0 on: list both files in its `private-key-paths` input, the
+   RSA key first, and set `node-version: '24'`.
 3. Before you submit the first binary that holds the ML-DSA-65 key, publish two
    dual-signed releases with changed content to every binary range that binary
    targets. The new binary rejects every release signed before you started dual
@@ -174,9 +175,11 @@ To add a post-quantum key without cutting off installed apps, follow this order
 4. Ship binaries built with an SDK release later than 1.4.x, with the
    ML-DSA-65 public key in `AetherAdditionalPublicKeys` and the RSA key still
    in `CodePushPublicKey`. SDK 1.4.x and earlier cannot verify ML-DSA-65, and a
-   binary built with one of them and that key rejects every update. The Expo
-   config plugin writes only `CodePushPublicKey` today, so Expo apps cannot
-   add the second key through it yet.
+   binary built with one of them and that key rejects every update. In an Expo
+   app, keep the RSA key in the `publicKey` prop of
+   `@aetherpush/expo-code-push-plugin` and add the ML-DSA-65 key to
+   `additionalPublicKeys`. That prop needs plugin 1.1.0 or later; earlier
+   versions ignore it.
 
 If a binary that holds both keys is already out and the latest release is
 signed with RSA alone, signing the same bundle again does not help: the server
