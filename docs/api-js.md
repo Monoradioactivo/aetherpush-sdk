@@ -370,6 +370,8 @@ codePush.restartApp(onlyIfUpdateIsPending: Boolean = false): void;
 
 Immediately restarts the app. If a truthy value is provided to the `onlyIfUpdateIsPending` parameter, then the app will only restart if there is actually a pending update waiting to be applied.
 
+On Android with the New Architecture, the app does not restart when a newer bundle is waiting and the SDK cannot point the React host at it. It logs a line that starts with `[CodePush] Not reloading`, and the app runs that bundle on the next cold start. A pending update stays pending until then, unless the app reloads its JavaScript some other way first and calls `notifyAppReady` again. In that case the update still runs on the next cold start, but without automatic rollback, and its install is not reported as successful.
+
 This method is for advanced scenarios, and is primarily useful when the following conditions are true:
 
 1. Your app is specifying an install mode value of `ON_NEXT_RESTART` or `ON_NEXT_RESUME` when calling the `sync` or `LocalPackage.install` methods. This has the effect of not applying your update until the app has been restarted (by either the end user or OS)	or resumed, and therefore, the update won't be immediately displayed to the end user.
