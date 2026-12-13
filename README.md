@@ -282,6 +282,14 @@ the confirmed bundle at startup rather than the most recently downloaded one. A
 release that white-screens on launch backs itself out instead of bricking the
 app.
 
+On iOS the clock starts when `CodePush.bundleURL()` hands the update's bundle to
+React Native at launch, so an update that crashes before it imports the SDK
+rolls back too. Confirm early: an app that waits for a later screen to call
+`notifyAppReady()` rolls back the update whenever the app is quit or killed
+before reaching that screen, and so does a host that resolves the URL at launch
+but starts React Native only later. Both rules hold on the old and the New
+Architecture.
+
 You can inspect what is running with `CodePush.getUpdateMetadata()` and control
 restarts by hand with `CodePush.allowRestart()`, `CodePush.disallowRestart()`,
 and `CodePush.restartApp()`.

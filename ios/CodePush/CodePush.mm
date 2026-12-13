@@ -94,6 +94,10 @@ static NSString *const PackageIsPendingKey = @"isPending";
 static BOOL isRunningBinaryVersion = NO;
 static BOOL needToReportRollback = NO;
 static BOOL testConfigurationFlag = NO;
+static NSString *loadingMarkedHash = nil;
+static BOOL loadingMarkAwaitsModule = NO;
+static BOOL moduleCreatedInProcess = NO;
+static BOOL resolvingBundleForReload = NO;
 
 // These values are used to save the NS bundle, name, extension and subdirectory
 // for the JS bundle in the binary.
@@ -205,6 +209,11 @@ static BOOL binaryIdentityChecked = NO;
     NSRecursiveLock *lock = [CodePushPackage updateLock];
     [lock lock];
     @try {
+        BOOL resolvesBundleToLoad = !moduleCreatedInProcess || resolvingBundleForReload;
+        if (resolvesBundleToLoad && ![CodePushPackage updatesDisabledForProcess]) {
+            [self rollBackUpdateLeftLoadingByEarlierProcess];
+        }
+
         NSError *error = nil;
         NSString *packageHash = [CodePushPackage updatesDisabledForProcess] ? nil : [CodePushPackage getCurrentPackageHash:&error];
         NSDictionary *currentPackageMetadata = packageHash ? [CodePushPackage getPackage:packageHash error:&error] : nil;
@@ -227,6 +236,9 @@ static BOOL binaryIdentityChecked = NO;
             CPLog(logMessageFormat, packageUrl);
             isRunningBinaryVersion = NO;
             [CodePushPackage setLoadedPackageHash:packageHash];
+            if (resolvesBundleToLoad) {
+                [self markPendingUpdateLoading:packageHash];
+            }
             return packageUrl;
         }
 
@@ -651,6 +663,10 @@ static BOOL binaryIdentityChecked = NO;
     
     self = [super init];
     if (self) {
+        NSRecursiveLock *lock = [CodePushPackage updateLock];
+        [lock lock];
+        moduleCreatedInProcess = YES;
+        [lock unlock];
         [self initializeUpdateAfterRestart];
     }
 
@@ -670,40 +686,23 @@ static BOOL binaryIdentityChecked = NO;
     NSRecursiveLock *lock = [CodePushPackage updateLock];
     [lock lock];
     @try {
-        NSDictionary *pendingUpdate = [CodePush storedPendingUpdate];
+        NSDictionary *pendingUpdate = [CodePush pendingUpdateForCurrentPackage];
         if (!pendingUpdate) {
-            if ([[NSUserDefaults standardUserDefaults] objectForKey:PendingUpdateKey]) {
-                [CodePush removePendingUpdate];
-            }
             return;
         }
 
-        NSError *error;
-        NSString *currentPackageHash = [CodePushPackage getCurrentPackageHash:&error];
         NSString *pendingPackageHash = pendingUpdate[PendingUpdateHashKey];
-        if (![pendingPackageHash isEqualToString:currentPackageHash]) {
-            id replacedPackageHash = pendingUpdate[PendingUpdateReplacesKey];
-            if ([pendingUpdate[PendingUpdateIsLoadingKey] boolValue]
-                || ![CodePushUpdateUtils isValidPackageHash:replacedPackageHash]
-                || ![replacedPackageHash isEqualToString:currentPackageHash]) {
-                CPLog(@"Discarding a pending update that is not the current package.");
-                [CodePush removePendingUpdate];
-                return;
-            }
-
-            CPLog(@"Restoring the pending update that an interrupted install replaced.");
-            pendingPackageHash = replacedPackageHash;
-            [self savePendingUpdate:pendingPackageHash
-                          isLoading:NO];
-        }
-
         _isFirstRunAfterUpdate = YES;
-        if ([pendingUpdate[PendingUpdateIsLoadingKey] boolValue]) {
+        if (![pendingUpdate[PendingUpdateIsLoadingKey] boolValue]) {
+            [CodePush savePendingUpdate:pendingPackageHash
+                              isLoading:YES];
+            loadingMarkedHash = pendingPackageHash;
+            loadingMarkAwaitsModule = NO;
+        } else if (loadingMarkAwaitsModule && [pendingPackageHash isEqualToString:loadingMarkedHash]) {
+            loadingMarkAwaitsModule = NO;
+        } else {
             CPLog(@"Update did not finish loading the last time, rolling back to a previous version.");
             needToReportRollback = [self rollbackPackage];
-        } else {
-            [self savePendingUpdate:pendingPackageHash
-                          isLoading:YES];
         }
     } @finally {
         [lock unlock];
@@ -719,6 +718,65 @@ static BOOL binaryIdentityChecked = NO;
         return nil;
     }
     return pendingUpdate;
+}
+
++ (NSDictionary *)pendingUpdateForCurrentPackage
+{
+    NSDictionary *pendingUpdate = [self storedPendingUpdate];
+    if (!pendingUpdate) {
+        if ([[NSUserDefaults standardUserDefaults] objectForKey:PendingUpdateKey]) {
+            [self removePendingUpdate];
+        }
+        return nil;
+    }
+
+    NSString *currentPackageHash = [CodePushPackage getCurrentPackageHash:nil];
+    NSString *pendingPackageHash = pendingUpdate[PendingUpdateHashKey];
+    if ([pendingPackageHash isEqualToString:currentPackageHash]) {
+        return pendingUpdate;
+    }
+
+    id replacedPackageHash = pendingUpdate[PendingUpdateReplacesKey];
+    if ([pendingUpdate[PendingUpdateIsLoadingKey] boolValue]
+        || ![CodePushUpdateUtils isValidPackageHash:replacedPackageHash]
+        || ![replacedPackageHash isEqualToString:currentPackageHash]) {
+        CPLog(@"Discarding a pending update that is not the current package.");
+        [self removePendingUpdate];
+        return nil;
+    }
+
+    CPLog(@"Restoring the pending update that an interrupted install replaced.");
+    [self savePendingUpdate:replacedPackageHash
+                  isLoading:NO];
+    return @{PendingUpdateHashKey: replacedPackageHash, PendingUpdateIsLoadingKey: @NO};
+}
+
++ (void)rollBackUpdateLeftLoadingByEarlierProcess
+{
+    NSDictionary *pendingUpdate = [self pendingUpdateForCurrentPackage];
+    if (![pendingUpdate[PendingUpdateIsLoadingKey] boolValue]
+        || [pendingUpdate[PendingUpdateHashKey] isEqualToString:loadingMarkedHash]) {
+        return;
+    }
+
+    CPLog(@"Update did not finish loading the last time, rolling back to a previous version.");
+    BOOL recorded = NO;
+    [self rollBackCurrentPackageRecordingFailure:&recorded];
+    needToReportRollback = recorded;
+}
+
++ (void)markPendingUpdateLoading:(NSString *)packageHash
+{
+    NSDictionary *pendingUpdate = [self storedPendingUpdate];
+    if (![pendingUpdate[PendingUpdateHashKey] isEqualToString:packageHash]
+        || [pendingUpdate[PendingUpdateIsLoadingKey] boolValue]) {
+        return;
+    }
+
+    [self savePendingUpdate:packageHash
+                  isLoading:YES];
+    loadingMarkedHash = packageHash;
+    loadingMarkAwaitsModule = YES;
 }
 
 + (NSDictionary *)updateRecordForPackage:(NSDictionary *)package
@@ -848,30 +906,46 @@ static BOOL binaryIdentityChecked = NO;
            (!packageHash || [pendingUpdate[PendingUpdateHashKey] isEqualToString:packageHash]);
 }
 
-/*
- * This method updates the React Native bridge's bundle URL
- * to point at the latest CodePush update, and then restarts
- * the bridge. This isn't meant to be called directly.
- */
 - (void)loadBundle
 {
-    // This needs to be async dispatched because the bridge is not set on init
-    // when the app first starts, therefore rollbacks will not take effect.
     dispatch_async(dispatch_get_main_queue(), ^{
-        // If the current bundle URL is using http(s), then assume the dev
-        // is debugging and therefore, shouldn't be redirected to a local
-        // file (since Chrome wouldn't support it). Otherwise, update
-        // the current bundle URL to point at the latest update
         if ([CodePush isUsingTestConfiguration] || ![super.bridge.bundleURL.scheme hasPrefix:@"http"]) {
-            [super.bridge setValue:[CodePush bundleURL] forKey:@"bundleURL"];
+            [super.bridge setValue:[CodePush bundleURLForReload] forKey:@"bundleURL"];
         }
 
         RCTTriggerReloadCommandListeners(@"react-native-code-push: Restart");
     });
 }
 
++ (NSURL *)bundleURLForReload
+{
+    NSRecursiveLock *lock = [CodePushPackage updateLock];
+    [lock lock];
+    resolvingBundleForReload = YES;
+    @try {
+        return [self bundleURL];
+    } @finally {
+        resolvingBundleForReload = NO;
+        [lock unlock];
+    }
+}
+
 - (BOOL)rollbackPackage
 {
+    BOOL recorded = NO;
+    CodePushRollbackOutcome outcome = [CodePush rollBackCurrentPackageRecordingFailure:&recorded];
+    if (outcome == CodePushRollbackOutcomeStatusWriteFailed || outcome == CodePushRollbackOutcomeCollapsed) {
+        _isFirstRunAfterUpdate = NO;
+    }
+    if (outcome != CodePushRollbackOutcomeCollapsed) {
+        [self loadBundle];
+    }
+    return recorded;
+}
+
++ (CodePushRollbackOutcome)rollBackCurrentPackageRecordingFailure:(BOOL *)recorded
+{
+    *recorded = NO;
     NSRecursiveLock *lock = [CodePushPackage updateLock];
     [lock lock];
     @try {
@@ -882,40 +956,30 @@ static BOOL binaryIdentityChecked = NO;
         if (outcome == CodePushRollbackOutcomeStatusWriteFailed) {
             CPLog(@"The rollback could not be written. Running the binary bundle and refusing updates until the next launch.");
             [CodePushPackage disableUpdatesForProcess];
-            _isFirstRunAfterUpdate = NO;
-            [self loadBundle];
-            return NO;
-        }
-        if (outcome == CodePushRollbackOutcomeCollapsed) {
-            _isFirstRunAfterUpdate = NO;
+            return outcome;
         }
 
-        BOOL recorded = NO;
         if (outcome == CodePushRollbackOutcomeRolledBack) {
             if (failedPackage) {
                 [self saveFailedUpdate:failedPackage];
-                [CodePush saveRollbackReport:failedPackage];
-                recorded = YES;
+                [self saveRollbackReport:failedPackage];
+                *recorded = YES;
             } else {
                 CPLog(@"Error getting current update metadata during rollback: %@", error);
             }
         }
 
-        [CodePush removePendingUpdate];
+        [self removePendingUpdate];
         if (obsoletePackageHash) {
             [CodePushPackage removePackageFoldersNamed:@[obsoletePackageHash]];
         }
-
-        if (outcome != CodePushRollbackOutcomeCollapsed) {
-            [self loadBundle];
-        }
-        return recorded;
+        return outcome;
     } @finally {
         [lock unlock];
     }
 }
 
-- (void)saveFailedUpdate:(NSDictionary *)failedPackage
++ (void)saveFailedUpdate:(NSDictionary *)failedPackage
 {
     NSDictionary *failedUpdateRecord = [CodePush updateRecordForPackage:failedPackage];
     if (!failedUpdateRecord) {
@@ -977,13 +1041,13 @@ static BOOL binaryIdentityChecked = NO;
     [lock unlock];
 }
 
-- (void)savePendingUpdate:(NSString *)packageHash
++ (void)savePendingUpdate:(NSString *)packageHash
                 isLoading:(BOOL)isLoading
 {
     [self savePendingUpdate:packageHash isLoading:isLoading replacing:nil];
 }
 
-- (void)savePendingUpdate:(NSString *)packageHash
++ (void)savePendingUpdate:(NSString *)packageHash
                 isLoading:(BOOL)isLoading
                 replacing:(NSString *)replacedPackageHash
 {
@@ -1125,7 +1189,7 @@ RCT_EXPORT_METHOD(downloadUpdate:(NSDictionary*)updatePackage
             if ([[self class] isFailedHash:updatePackage[PackageHashKey]]) {
                 return InvalidUpdateRejectionCode;
             }
-            [self saveFailedUpdate:updatePackage];
+            [CodePush saveFailedUpdate:updatePackage];
             return SignatureRejectedRejectionCode;
         } @finally {
             [lock unlock];
@@ -1134,7 +1198,7 @@ RCT_EXPORT_METHOD(downloadUpdate:(NSDictionary*)updatePackage
 
     if ([CodePushErrorUtils isInvalidUpdateError:error]) {
         if ([CodePushErrorUtils isRecordedInvalidUpdateError:error]) {
-            [self saveFailedUpdate:updatePackage];
+            [CodePush saveFailedUpdate:updatePackage];
         }
         return InvalidUpdateRejectionCode;
     }
@@ -1281,9 +1345,9 @@ RCT_EXPORT_METHOD(installUpdate:(NSDictionary*)updatePackage
                 && [pendingPackageHash isEqualToString:currentPackageHash]
                 && ![pendingPackageHash isEqualToString:packageHash];
             id previousPendingUpdate = [[NSUserDefaults standardUserDefaults] objectForKey:PendingUpdateKey];
-            [self savePendingUpdate:packageHash
-                          isLoading:NO
-                          replacing:(replacesUnloadedPendingUpdate ? pendingPackageHash : nil)];
+            [CodePush savePendingUpdate:packageHash
+                              isLoading:NO
+                              replacing:(replacesUnloadedPendingUpdate ? pendingPackageHash : nil)];
 
             NSArray<NSString *> *obsoletePackageHashes = nil;
             installed = [CodePushPackage installPackage:updatePackage

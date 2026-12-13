@@ -322,24 +322,20 @@ class RNProjectManager extends ProjectManager {
      */
     private static currentScenarioHasBuilt: any = {};
 
-    /**
-     * Sets up the scenario for a test in an already existing project.
-     */
     public setupScenario(projectDirectory: string, appId: string, templatePath: string, jsPath: string, targetPlatform: Platform.IPlatform, version?: string): Q.Promise<void> {
-        // We don't need to anything if it is the current scenario.
         if (RNProjectManager.currentScenario[projectDirectory] === jsPath) return Q<void>(null);
         RNProjectManager.currentScenario[projectDirectory] = jsPath;
         RNProjectManager.currentScenarioHasBuilt[projectDirectory] = false;
 
         const indexHtml = "index.js";
-        const templateIndexPath = path.join(templatePath, indexHtml);
-        const destinationIndexPath = path.join(projectDirectory, TestConfig.TestAppName, indexHtml);
-
         const scenarioJs = "scenarios/" + jsPath;
+        const templateIndexPath = StandaloneEntryScenarios.indexOf(jsPath) === -1
+            ? path.join(templatePath, indexHtml)
+            : path.join(templatePath, scenarioJs);
+        const destinationIndexPath = path.join(projectDirectory, TestConfig.TestAppName, indexHtml);
 
         console.log("Setting up scenario " + jsPath + " in " + projectDirectory);
 
-        // Copy index html file and replace
         return TestUtil.copyFile(templateIndexPath, destinationIndexPath, true)
             .then<void>(TestUtil.replaceString.bind(undefined, destinationIndexPath, TestUtil.CODE_PUSH_TEST_APP_NAME_PLACEHOLDER, TestConfig.TestAppName))
             .then<void>(TestUtil.replaceString.bind(undefined, destinationIndexPath, TestUtil.SERVER_URL_PLACEHOLDER, targetPlatform.getServerUrl()))
@@ -474,6 +470,23 @@ const UpdateNotifyApplicationReady = "updateNotifyApplicationReady.js";
 const UpdateSync = "updateSync.js";
 const UpdateSync2x = "updateSync2x.js";
 const UpdateNotifyApplicationReadyConditional = "updateNARConditional.js";
+const UpdateThrowsBeforeImport = "updateThrowsBeforeImport.js";
+
+const StandaloneEntryScenarios = [UpdateThrowsBeforeImport];
+
+function expectRollbackOnLaunchAfterUpdateCrashed(targetPlatform: Platform.IPlatform): Q.Promise<void> {
+    const emulatorManager = targetPlatform.getEmulatorManager();
+    return Q.delay(5000)
+        .then<void>(() => targetPlatform instanceof RNIOS
+            ? emulatorManager.endRunningApplication(TestConfig.TestNamespace)
+                .then<void>(() => { throw new Error("The update's process was still running after it threw."); }, () => null)
+            : emulatorManager.endRunningApplication(TestConfig.TestNamespace))
+        .then<void>(() => Q.delay(1000))
+        .then<void>(() => {
+            emulatorManager.launchInstalledApplication(TestConfig.TestNamespace);
+            return ServerUtil.expectTestMessages([ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
+        });
+}
 
 //////////////////////////////////////////////////////////////////////////////////////////
 // Initialize the tests.
@@ -798,6 +811,23 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                             })
                             .done(() => { done(); }, (e) => { done(e); });
                     });
+
+                TestBuilder.it("localPackage.install.revert.throwsBeforeImport", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateThrowsBeforeImport, "Update 1 (throws before importing the SDK)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return ServerUtil.expectTestMessages([
+                                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                                    ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .then<void>(() => expectRollbackOnLaunchAfterUpdateCrashed(targetPlatform))
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
             }, ScenarioInstallWithRevert);
 
         TestBuilder.describe("#localPackage.installOnNextResume",
@@ -1015,6 +1045,27 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                                     ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE,
                                     ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
                             })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+
+                TestBuilder.it("localPackage.installOnNextRestart.throwsBeforeImport", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateThrowsBeforeImport, "Update 1 (throws before importing the SDK)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return ServerUtil.expectTestMessages([
+                                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                                    ServerUtil.TestMessage.UPDATE_INSTALLED]);
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .then<void>(() => expectRollbackOnLaunchAfterUpdateCrashed(targetPlatform))
                             .done(() => { done(); }, (e) => { done(e); });
                     });
             }, ScenarioInstallOnRestartWithRevert);
