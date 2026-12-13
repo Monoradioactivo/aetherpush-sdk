@@ -11,6 +11,7 @@ export interface Spec extends TurboModule {
     codePushUpdateStatePending: number;
     codePushUpdateStateLatest: number;
     codePushInProcessRestartSupported?: boolean;
+    codePushReloadChecksHostBundle?: boolean;
   };
 
   allow(): Promise<void>;

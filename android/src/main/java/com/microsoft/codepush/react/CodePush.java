@@ -288,15 +288,33 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
     }
 
     public String getJSBundleFileInternal(String assetsBundleFileName) {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            CodePushResolvedBundle bundle = resolveBundle(assetsBundleFileName);
+            recordLoadedBundle(bundle);
+            return bundle.path;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void recordLoadedBundle(CodePushResolvedBundle bundle) {
+        CodePushUtils.logBundleUrl(bundle.path);
+        sIsRunningBinaryVersion = bundle.isBinary();
+        CodePushProcessState.setLoadedPackageHash(bundle.packageHash);
+    }
+
+    CodePushResolvedBundle resolveBundle(String assetsBundleFileName) {
         ensureBinaryIdentityChecked();
         this.mAssetsBundleFileName = assetsBundleFileName;
-        String binaryJsBundleUrl = CodePushConstants.ASSETS_BUNDLE_PREFIX + assetsBundleFileName;
+        CodePushResolvedBundle binaryBundle = CodePushResolvedBundle.binary(CodePushConstants.ASSETS_BUNDLE_PREFIX + assetsBundleFileName);
 
         ReentrantLock lock = CodePushProcessState.LOCK;
         lock.lock();
         try {
             if (CodePushProcessState.isUpdateStorageUnavailable()) {
-                return useBinaryBundle(binaryJsBundleUrl);
+                return binaryBundle;
             }
 
             String currentPackageHash = null;
@@ -311,35 +329,25 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
             } catch (CodePushMalformedDataException e) {
                 CodePushUtils.log(e.getMessage());
                 clearUpdates();
-                return useBinaryBundle(binaryJsBundleUrl);
+                return binaryBundle;
             }
 
             if (packageFilePath == null) {
-                return useBinaryBundle(binaryJsBundleUrl);
+                return binaryBundle;
             }
 
             if (isPackageBundleLatest(packageMetadata)) {
-                CodePushUtils.logBundleUrl(packageFilePath);
-                sIsRunningBinaryVersion = false;
-                CodePushProcessState.setLoadedPackageHash(currentPackageHash);
-                return packageFilePath;
+                return CodePushResolvedBundle.update(packageFilePath, currentPackageHash);
             }
 
             sDidUpdate = false;
             if (!this.mIsDebugMode || hasBinaryVersionChanged(packageMetadata)) {
                 this.clearUpdates();
             }
-            return useBinaryBundle(binaryJsBundleUrl);
+            return binaryBundle;
         } finally {
             lock.unlock();
         }
-    }
-
-    private String useBinaryBundle(String binaryJsBundleUrl) {
-        CodePushUtils.logBundleUrl(binaryJsBundleUrl);
-        sIsRunningBinaryVersion = true;
-        CodePushProcessState.setLoadedPackageHash(null);
-        return binaryJsBundleUrl;
     }
 
     private void ensureBinaryIdentityChecked() {

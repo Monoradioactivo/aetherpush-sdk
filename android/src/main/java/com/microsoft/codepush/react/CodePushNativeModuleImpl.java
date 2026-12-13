@@ -42,6 +42,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
@@ -95,14 +96,16 @@ public class CodePushNativeModuleImpl {
         constants.put("codePushUpdateStatePending", CodePushUpdateState.PENDING.getValue());
         constants.put("codePushUpdateStateLatest", CodePushUpdateState.LATEST.getValue());
         constants.put("codePushInProcessRestartSupported", true);
+        constants.put("codePushReloadChecksHostBundle", BuildConfig.IS_NEW_ARCHITECTURE_ENABLED);
 
         return constants;
     }
 
-    private void loadBundleLegacy() {
+    private boolean loadBundleLegacy() {
         final Activity currentActivity = mReactApplicationContext.getCurrentActivity();
         if (currentActivity == null) {
-            return;
+            CodePushUtils.log("Not restarting: the app has no current Activity to recreate.");
+            return false;
         }
         mCodePush.invalidateCurrentInstance();
 
@@ -112,16 +115,12 @@ public class CodePushNativeModuleImpl {
                 currentActivity.recreate();
             }
         });
+        return true;
     }
 
     private void setJSBundle(ReactInstanceManager instanceManager, String latestJSBundleFile) throws IllegalAccessException {
         try {
-            JSBundleLoader latestJSBundleLoader;
-            if (latestJSBundleFile.toLowerCase().startsWith("assets://")) {
-                latestJSBundleLoader = JSBundleLoader.createAssetLoader(mReactApplicationContext, latestJSBundleFile, false);
-            } else {
-                latestJSBundleLoader = JSBundleLoader.createFileLoader(latestJSBundleFile);
-            }
+            JSBundleLoader latestJSBundleLoader = CodePushHostBundle.createLoader(latestJSBundleFile, mReactApplicationContext);
 
             Field bundleLoaderField = instanceManager.getClass().getDeclaredField("mBundleLoader");
             bundleLoaderField.setAccessible(true);
@@ -132,30 +131,33 @@ public class CodePushNativeModuleImpl {
         }
     }
 
-    private void setJSBundle(ReactHostDelegate reactHostDelegate, String latestJSBundleFile) throws IllegalAccessException {
+    private boolean prepareHostForReload(ReactHost reactHost) {
+        ReactHostDelegate hostDelegate = reactHost instanceof ReactHostImpl ? getReactHostDelegate((ReactHostImpl) reactHost) : null;
+
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
         try {
-            JSBundleLoader latestJSBundleLoader;
-            if (latestJSBundleFile.toLowerCase().startsWith("assets://")) {
-                latestJSBundleLoader = JSBundleLoader.createAssetLoader(mReactApplicationContext, latestJSBundleFile, false);
-            } else {
-                latestJSBundleLoader = JSBundleLoader.createFileLoader(latestJSBundleFile);
+            boolean updateIsPending = mSettingsManager.isPendingUpdate(null);
+            String assetsBundleFileName = mCodePush.getAssetsBundleFileName();
+            boolean hostUsesCodePushBundle = assetsBundleFileName != null;
+            if (!hostUsesCodePushBundle) {
+                return !updateIsPending;
             }
 
-            Field bundleLoaderField = reactHostDelegate.getClass().getDeclaredField("jsBundleLoader");
-            bundleLoaderField.setAccessible(true);
-            bundleLoaderField.set(reactHostDelegate, latestJSBundleLoader);
-        }
-        catch (NoSuchFieldException noSuchFileFound) {
-        }
-        catch (Exception e) {
-            CodePushUtils.log("Unable to set JSBundle of ReactHostDelegate - CodePush may not support this version of React Native");
-            throw new IllegalAccessException("Could not setJSBundle");
+            CodePushResolvedBundle latestBundle = mCodePush.resolveBundle(assetsBundleFileName);
+            boolean hostLoadsLatestBundle = CodePushHostBundle.pointTo(hostDelegate, latestBundle.path, mReactApplicationContext);
+            boolean latestBundleIsLoaded = Objects.equals(latestBundle.packageHash, CodePushProcessState.getLoadedPackageHash());
+            if (!hostLoadsLatestBundle && (updateIsPending || !latestBundleIsLoaded)) {
+                return false;
+            }
+            mCodePush.recordLoadedBundle(latestBundle);
+            return true;
+        } finally {
+            lock.unlock();
         }
     }
 
-    private void loadBundle() {
-        clearLifecycleEventListener();
-
+    private boolean loadBundle() {
         if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
             try {
                 DevSupportManager devSupportManager = null;
@@ -173,33 +175,19 @@ public class CodePushNativeModuleImpl {
             try {
                 final ReactHost reactHost = resolveReactHost();
                 if (reactHost == null) {
-                    loadBundleLegacy();
-                    return;
+                    return loadBundleLegacy();
                 }
 
-                String latestJSBundleFile = mCodePush.getJSBundleFileInternal(mCodePush.getAssetsBundleFileName());
-
-                try {
-                    if (reactHost instanceof ReactHostImpl) {
-                        ReactHostDelegate delegate = getReactHostDelegate((ReactHostImpl) reactHost);
-                        if (delegate != null) {
-                            setJSBundle(delegate, latestJSBundleFile);
-                        }
-                    }
-                } catch (Exception e) {
-                    CodePushUtils.log("Exception setJSBundle: " + e.getMessage());
+                if (!prepareHostForReload(reactHost)) {
+                    CodePushUtils.log("Not reloading: the bundle of this React host cannot be replaced, so the latest bundle waits for the next cold start.");
+                    return false;
                 }
 
-                try {
-                    reactHost.reload("CodePush triggers reload");
-                    mCodePush.initializeUpdateAfterRestart();
-                } catch (Exception e) {
-                    loadBundleLegacy();
-                }
-
+                reactHost.reload("CodePush triggers reload");
+                mCodePush.initializeUpdateAfterRestart();
             } catch (Exception e) {
                 CodePushUtils.log("Failed to load the bundle, falling back to restarting the Activity (if it exists). " + e.getMessage());
-                loadBundleLegacy();
+                return loadBundleLegacy();
             }
 
         } else {
@@ -220,7 +208,7 @@ public class CodePushNativeModuleImpl {
             try {
                 final ReactInstanceManager instanceManager = resolveInstanceManager();
                 if (instanceManager == null) {
-                    return;
+                    return loadBundleLegacy();
                 }
 
                 String latestJSBundleFile = mCodePush.getJSBundleFileInternal(mCodePush.getAssetsBundleFileName());
@@ -242,10 +230,12 @@ public class CodePushNativeModuleImpl {
 
             } catch (Exception e) {
                 CodePushUtils.log("Failed to load the bundle, falling back to restarting the Activity (if it exists). " + e.getMessage());
-                loadBundleLegacy();
+                return loadBundleLegacy();
             }
 
         }
+
+        return true;
     }
 
     private boolean isLiveReloadEnabled(DevSupportManager devSupportManager) {
@@ -328,8 +318,9 @@ public class CodePushNativeModuleImpl {
         }
 
         this._restartInProgress = true;
-        if (!onlyIfUpdateIsPending || mSettingsManager.isPendingUpdate(null)) {
-            loadBundle();
+        boolean shouldRestart = !onlyIfUpdateIsPending || mSettingsManager.isPendingUpdate(null);
+        if (shouldRestart && loadBundle()) {
+            clearLifecycleEventListener();
             CodePushUtils.log("Restarting app");
             return;
         }
