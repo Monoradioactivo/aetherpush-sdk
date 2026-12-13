@@ -248,20 +248,21 @@ var AndroidEmulatorManager = (function () {
                 return _this.launchInstalledApplication(appId);
             });
     };
-    /**
-     * Navigates away from the current app, waits for a delay (defaults to 1 second), then navigates to the specified app.
-     */
+    AndroidEmulatorManager.prototype.keepNetworkInBackground = function (appId) {
+        return testUtil_1.TestUtil.getProcessOutput("adb shell cmd deviceidle whitelist +" + appId).then(function () { return null; });
+    };
     AndroidEmulatorManager.prototype.resumeApplication = function (appId, delayBeforeResumingMs) {
         var _this = this;
         if (delayBeforeResumingMs === void 0) { delayBeforeResumingMs = 1000; }
-        // Open a default Android app (for example, settings).
-        return this.launchInstalledApplication("com.android.settings")
+        return this.keepNetworkInBackground(appId)
+            .then(function () {
+                return _this.launchInstalledApplication("com.android.settings");
+            })
             .then(function () {
                 console.log("Waiting for " + delayBeforeResumingMs + "ms before resuming the test application.");
                 return Q.delay(delayBeforeResumingMs);
             })
             .then(function () {
-                // Reopen the app.
                 return _this.launchInstalledApplication(appId);
             });
     };
