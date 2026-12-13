@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.4](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.3...v1.5.4) (2026-12-13)
+
+
+### Bug Fixes
+
+* **ios:** roll back New Architecture updates that crash before importing the SDK ([#132](https://github.com/Monoradioactivo/aetherpush-sdk/issues/132)) ([341e7d0](https://github.com/Monoradioactivo/aetherpush-sdk/commit/341e7d0c8634ce0dc1e9cee421295a3018229fa4))
+
 ## [1.5.3](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.2...v1.5.3) (2026-12-13)
 
 
