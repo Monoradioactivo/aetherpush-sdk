@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.3](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.2...v1.5.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **android:** run the new bundle after a reload on Expo ([#128](https://github.com/Monoradioactivo/aetherpush-sdk/issues/128)) ([cbd4833](https://github.com/Monoradioactivo/aetherpush-sdk/commit/cbd4833d25e01d7311032c48a95541ed280368cf))
+
 ## [1.5.2](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.1...v1.5.2) (2026-12-12)
 
 
