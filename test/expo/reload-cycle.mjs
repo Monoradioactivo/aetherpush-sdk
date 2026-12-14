@@ -19,9 +19,16 @@ const SERVER_URL = `http://10.0.2.2:${SERVER_PORT}`;
 const REPORT_TIMEOUT_MS = 90_000;
 const BACKGROUND_DELAY_MS = 3_000;
 const LATE_REPORT_DELAY_MS = 1_000;
+const RELOAD_SETTLE_MS = 10_000;
 const LOADER_FIELD = "_jsBundleLoader";
 const REFUSAL_LOG = "Not reloading";
-const UPDATES = ["first", "second"];
+const ROLLBACK_LOG = "Update did not finish loading";
+const RESTART_HOLD_LOG = "Leaving the pending update to the restart";
+const DEPLOYMENT_SUCCEEDED = "DeploymentSucceeded";
+const UPDATES = ["first", "second", "crash"];
+const PREFERENCES_PATH = `/data/data/${APP_ID}/shared_prefs/CodePush.xml`;
+const BINARY_IDENTITY_PREFERENCE = "CODE_PUSH_BINARY_IDENTITY";
+const PACKAGE_FOLDER = (packageHash) => `/data/data/${APP_ID}/files/CodePush/${packageHash}`;
 
 const { values: options } = parseArgs({
   options: {
@@ -31,6 +38,7 @@ const { values: options } = parseArgs({
     "without-loader-field": { type: "boolean" },
     minify: { type: "boolean" },
     "skip-build": { type: "boolean" },
+    checks: { type: "string" },
   },
 });
 
@@ -188,9 +196,12 @@ function loadUpdates() {
   return UPDATES.map((bundle) => ({ bundle, archive: readFileSync(archivePath(bundle)), packageHash: sha256(archivePath(bundle)) }));
 }
 
+const updateNamed = (state, bundle) => state.updates.find((update) => update.bundle === bundle);
+
 function nextUpdate(state, installedHash) {
-  const installedIndex = state.updates.findIndex(({ packageHash }) => packageHash === installedHash);
-  return state.updates.slice(0, state.offered)[installedIndex + 1];
+  const offered = state.offered.map((bundle) => updateNamed(state, bundle));
+  const installedIndex = offered.findIndex(({ packageHash }) => packageHash === installedHash);
+  return offered[installedIndex + 1];
 }
 
 function updateInfo(update) {
@@ -209,7 +220,7 @@ function updateInfo(update) {
 }
 
 function startServer() {
-  const state = { mode: null, offered: 0, reports: [], updates: loadUpdates() };
+  const state = { mode: null, modes: {}, offered: [], reports: [], deployReports: [], updates: loadUpdates() };
 
   const server = createServer((request, response) => {
     const { pathname, searchParams } = new URL(request.url, SERVER_URL);
@@ -218,7 +229,7 @@ function startServer() {
       response.end(JSON.stringify(body));
     };
 
-    if (pathname === "/mode") return sendJson({ mode: state.mode });
+    if (pathname === "/mode") return sendJson({ mode: state.modes[searchParams.get("bundle")] ?? state.mode });
     if (pathname === "/v1/public/aether/update_check") {
       return sendJson({ update_info: updateInfo(nextUpdate(state, searchParams.get("package_hash"))) });
     }
@@ -232,6 +243,10 @@ function startServer() {
         const received = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         state.reports.push({ ...received, pid: processId() });
         console.log(`report ${JSON.stringify(state.reports.at(-1))}`);
+      } else if (pathname.endsWith("/report_status/deploy")) {
+        const { label = null, status = null } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        state.deployReports.push({ label, status });
+        console.log(`deploy report ${JSON.stringify(state.deployReports.at(-1))}`);
       }
       sendJson({});
     });
@@ -249,8 +264,29 @@ function processId() {
 }
 
 const launch = () => adb("shell", "am", "start", "-W", "-n", `${APP_ID}/.MainActivity`);
+const forceStop = () => adb("shell", "am", "force-stop", APP_ID);
 const sendToBackground = () => adb("shell", "input", "keyevent", "KEYCODE_HOME");
 const codePushLog = () => adb("logcat", "-d", "-v", "time", "-s", "ReactNative:D").split("\n").filter((line) => line.includes("[CodePush]"));
+const logIncludes = (text) => codePushLog().some((line) => line.includes(text));
+
+function decodeXml(text) {
+  return text.replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
+function pendingRecord() {
+  const preferences = adb("shell", "cat", PREFERENCES_PATH);
+  assert.ok(preferences.includes(`name="${BINARY_IDENTITY_PREFERENCE}"`), `${PREFERENCES_PATH} is the SDK's preference file`);
+  const match = preferences.match(/<string name="CODE_PUSH_PENDING_UPDATE">([^<]*)<\/string>/);
+  const record = match ? JSON.parse(decodeXml(match[1])) : null;
+  console.log(`observed pending record: ${JSON.stringify(record)}`);
+  return record;
+}
+
+function enableRoot() {
+  console.log(`adb root: ${adb("root").trim()}`);
+  adb("wait-for-device");
+  assert.equal(adb("shell", "id", "-u").trim(), "0", "adb runs as root, so the app's private files can be read");
+}
 
 async function waitUntil(description, find) {
   const deadline = Date.now() + REPORT_TIMEOUT_MS;
@@ -262,22 +298,44 @@ async function waitUntil(description, find) {
   throw new Error(`timed out waiting for ${description}`);
 }
 
-function waitForReport(state, event, bundle) {
-  return waitUntil(`"${event}" from the ${bundle} bundle`, () => {
+function reportsOf(state, event, bundle) {
+  return state.reports.filter((report) => report.event === event && report.bundle === bundle);
+}
+
+function waitForReports(state, event, bundle, count) {
+  return waitUntil(`${count} "${event}" from the ${bundle} bundle`, () => {
     const failed = state.reports.find((report) => report.event === "error");
     assert.ok(!failed, `the ${failed?.bundle} bundle failed: ${failed?.message}`);
-    return state.reports.find((report) => report.event === event && report.bundle === bundle);
+    const found = reportsOf(state, event, bundle);
+    return found.length >= count ? found[count - 1] : null;
   });
 }
 
-const waitForLog = (text) => waitUntil(`"${text}" in logcat`, () => codePushLog().some((line) => line.includes(text)));
+const waitForReport = (state, event, bundle) => waitForReports(state, event, bundle, 1);
 
-async function installFirstUpdate(state, mode, offered) {
+const waitForLog = (text) => waitUntil(`"${text}" in logcat`, () => logIncludes(text));
+
+const waitForExit = () => waitUntil("the app's process to end", () => processId() === "");
+
+const startedReports = (state) => state.reports.filter(({ event }) => event === "started");
+
+const deploySuccessesOf = (state, bundle) =>
+  state.deployReports.filter(({ label, status }) => label === labelOf(bundle) && status === DEPLOYMENT_SUCCEEDED);
+
+function waitForDeploySuccess(state, bundle) {
+  return waitUntil(`the success report of ${labelOf(bundle)}`, () => deploySuccessesOf(state, bundle).length > 0);
+}
+
+async function startCycle(state, { mode = "idle", modes = {}, offered }) {
   adb("shell", "pm", "clear", APP_ID);
   await delay(LATE_REPORT_DELAY_MS);
   adb("logcat", "-c");
-  Object.assign(state, { mode, offered, reports: [] });
+  Object.assign(state, { mode, modes, offered, reports: [], deployReports: [] });
   launch();
+}
+
+async function installFirstUpdate(state, mode, offered) {
+  await startCycle(state, { mode, offered });
   const installed = await waitForReport(state, "installed", "binary");
   assert.match(installed.pid, /^\d+$/, "the app's process ID is known");
   return installed;
@@ -297,13 +355,41 @@ async function assertUpdateRan(state, { bundle, packageHash }) {
 }
 
 function assertStartedBundles(state, bundles) {
-  const started = state.reports.filter(({ event }) => event === "started").map(({ bundle }) => bundle);
-  assert.deepEqual(started, bundles, "the bundles started in this order and no other time");
+  assert.deepEqual(startedReports(state).map(({ bundle }) => bundle), bundles, "the bundles started in this order and no other time");
+}
+
+function assertKeptRecord(update) {
+  const record = pendingRecord();
+  assert.ok(record, "the pending record outlives the confirmation from another bundle");
+  assert.equal(record.hash, update.packageHash, "the record names the update");
+  assert.equal(record.isLoading, false, "the update has not loaded yet");
+  assert.equal(record.confirmedBeforeLoading, true, "the record says another bundle already confirmed");
+}
+
+async function crashThenRollBack(state, bundlesBefore) {
+  await waitForReport(state, "started", "crash");
+  await waitForExit();
+  pendingRecord();
+  launch();
+  await waitForReport(state, "failed-previously", "binary");
+  assert.ok(logIncludes(ROLLBACK_LOG), "logcat says the update was rolled back");
+  assertStartedBundles(state, [...bundlesBefore, "crash", "binary"]);
+}
+
+async function reloadWhileUpdateWaits(state, bundle) {
+  const installed = await installFirstUpdate(state, "reload", [bundle]);
+  const reloaded = await waitForReports(state, "started", "binary", 2);
+  assert.equal(reloaded.pid, installed.pid, "the app reloaded its JavaScript in the same process");
+  await waitForReports(state, "confirmed", "binary", 2);
+  const upToDate = await waitForReport(state, "up-to-date", "binary");
+  assert.equal(upToDate.pending, null, "JavaScript does not see the update as pending after the reload");
+  assert.equal(upToDate.running, labelOf(bundle), "JavaScript reports the waiting update as the running package");
+  assertKeptRecord(updateNamed(state, bundle));
 }
 
 async function checkRestart(state) {
-  const installed = await installFirstUpdate(state, "restart", 2);
-  for (const update of state.updates) {
+  const installed = await installFirstUpdate(state, "restart", ["first", "second"]);
+  for (const update of state.updates.slice(0, 2)) {
     const started = await assertUpdateRan(state, update);
     assert.equal(started.pid, installed.pid, "the update started by a reload, not by a new process");
   }
@@ -312,13 +398,13 @@ async function checkRestart(state) {
 }
 
 async function checkBackgroundReload(state, mode, otherMode) {
-  const installed = await installFirstUpdate(state, mode, 1);
+  const installed = await installFirstUpdate(state, mode, ["first"]);
   sendToBackground();
   if (mode === "suspend") await waitForLog("Loading bundle on suspend");
   await delay(BACKGROUND_DELAY_MS);
   launch();
 
-  const started = await assertUpdateRan(state, state.updates[0]);
+  const started = await assertUpdateRan(state, updateNamed(state, "first"));
   assert.equal(started.pid, installed.pid, "the update started by a reload, not by a new process");
   await waitForReport(state, "up-to-date", "first");
   assertStartedBundles(state, ["binary", "first"]);
@@ -328,24 +414,132 @@ async function checkBackgroundReload(state, mode, otherMode) {
 }
 
 async function checkRefusedReload(state) {
-  await installFirstUpdate(state, "restart", 1);
+  await installFirstUpdate(state, "restart", ["first"]);
   const stillRunning = await waitForReport(state, "still-running", "binary");
   assert.equal(stillRunning.pending, labelOf("first"), "the update stays pending");
   assert.equal(stillRunning.running, null, "the running package is still the binary");
-  assert.ok(codePushLog().some((line) => line.includes(REFUSAL_LOG)), "logcat says why the app did not reload");
+  assert.ok(logIncludes(REFUSAL_LOG), "logcat says why the app did not reload");
 
-  adb("shell", "am", "force-stop", APP_ID);
+  forceStop();
   launch();
-  await assertUpdateRan(state, state.updates[0]);
+  await assertUpdateRan(state, updateNamed(state, "first"));
   await waitForReport(state, "up-to-date", "first");
   assertStartedBundles(state, ["binary", "first"]);
-  assert.ok(!codePushLog().some((line) => line.includes("rolling back")), "the cold start did not roll the update back");
+  assert.ok(!logIncludes("rolling back"), "the cold start did not roll the update back");
 }
+
+async function checkReloadRollback(state) {
+  await reloadWhileUpdateWaits(state, "crash");
+  forceStop();
+  launch();
+  await crashThenRollBack(state, ["binary", "binary"]);
+}
+
+async function checkReloadOnInstalled(state) {
+  await startCycle(state, { mode: "reload-on-installed", offered: ["first"] });
+  const upToDate = await waitForReport(state, "up-to-date", "binary");
+  await delay(RELOAD_SETTLE_MS);
+  const started = reportsOf(state, "started", "binary");
+  const installed = reportsOf(state, "sync-installed", "binary");
+  console.log(`observed reload count: ${started.length} starts, ${installed.length} UPDATE_INSTALLED, pids ${started.map(({ pid }) => pid).join(",")}`);
+  assert.equal(installed.length, 1, "sync() reported UPDATE_INSTALLED once");
+  assert.equal(started.length, 2, "the binary bundle started twice: at launch and after its one reload");
+  assert.ok(started.every(({ pid }) => pid === upToDate.pid), "both starts ran in one process");
+  assertKeptRecord(updateNamed(state, "first"));
+
+  state.mode = "idle";
+  forceStop();
+  launch();
+  await assertUpdateRan(state, updateNamed(state, "first"));
+  await waitForDeploySuccess(state, "first");
+  assert.equal(pendingRecord(), null, "the update's own confirmation removed the record");
+
+  forceStop();
+  launch();
+  await waitForReports(state, "confirmed", "first", 2);
+  assert.ok(!logIncludes(ROLLBACK_LOG), "no launch rolled the update back");
+  assertStartedBundles(state, ["binary", "binary", "first", "first"]);
+  assert.equal(deploySuccessesOf(state, "first").length, 1, "the update's install was reported once");
+}
+
+async function checkReloadAfterUpdate(state) {
+  await startCycle(state, { modes: { binary: "restart", first: "reload" }, offered: ["first", "second"] });
+  await assertUpdateRan(state, updateNamed(state, "first"));
+  await waitForDeploySuccess(state, "first");
+  const reloaded = await waitForReports(state, "started", "first", 2);
+  await waitForReport(state, "up-to-date", "first");
+  console.log(`observed bundle after the reload: ${reloaded.bundle} in pid ${reloaded.pid}`);
+  await delay(RELOAD_SETTLE_MS);
+  assert.deepEqual(deploySuccessesOf(state, "second"), [], "the waiting update was not reported before it ran");
+  assertKeptRecord(updateNamed(state, "second"));
+
+  state.modes = {};
+  forceStop();
+  launch();
+  await assertUpdateRan(state, updateNamed(state, "second"));
+  await waitForDeploySuccess(state, "second");
+  assertStartedBundles(state, ["binary", "first", "first", "second"]);
+}
+
+async function checkRestartBeforeNotify(state) {
+  await startCycle(state, { mode: "restart-before-notify", offered: ["crash"] });
+  const installed = await waitForReport(state, "installed", "binary");
+  const crashed = await waitForReport(state, "started", "crash");
+  assert.equal(crashed.pid, installed.pid, "the restart loaded the update in the same process");
+  await crashThenRollBack(state, ["binary"]);
+  assert.ok(logIncludes(RESTART_HOLD_LOG), "the old bundle's notifyAppReady reached the SDK during the restart");
+  assert.deepEqual(deploySuccessesOf(state, "crash"), [], "no bundle reported the update that crashed as installed");
+}
+
+async function checkRefusedRestartBeforeNotify(state) {
+  await startCycle(state, { mode: "restart-before-notify", offered: ["crash"] });
+  const confirmed = await waitForReport(state, "confirmed", "binary");
+  assert.ok(logIncludes(REFUSAL_LOG), "logcat says why the app did not reload");
+  assert.equal(confirmed.pending, null, "JavaScript does not see the update as pending after the binary confirmed");
+  assertKeptRecord(updateNamed(state, "crash"));
+
+  forceStop();
+  launch();
+  await crashThenRollBack(state, ["binary"]);
+}
+
+async function checkMissingPackageFolder(state) {
+  await reloadWhileUpdateWaits(state, "first");
+  const { packageHash } = updateNamed(state, "first");
+  state.mode = "idle";
+
+  forceStop();
+  adb("shell", "ls", PACKAGE_FOLDER(packageHash));
+  adb("shell", "rm", "-rf", PACKAGE_FOLDER(packageHash));
+  assert.equal(spawnSync("adb", ["shell", "ls", PACKAGE_FOLDER(packageHash)]).status === 0, false, "the package folder is gone");
+  launch();
+  const idle = await waitForReport(state, "idle", "binary");
+  assert.equal(idle.pending, null, "JavaScript sees no pending update");
+  assert.equal(pendingRecord(), null, "the cold start removed the record of an update whose folder is gone");
+  assertStartedBundles(state, ["binary", "binary", "binary"]);
+}
+
+const DEFAULT_CHECKS = {
+  "restart reload": checkRestart,
+  "resume reload": (state) => checkBackgroundReload(state, "resume", "suspend"),
+  "suspend reload": (state) => checkBackgroundReload(state, "suspend", "resume"),
+  "reload rollback": checkReloadRollback,
+  "reload on installed": checkReloadOnInstalled,
+  "reload after update": checkReloadAfterUpdate,
+  "restart before notify": checkRestartBeforeNotify,
+  "missing package folder": checkMissingPackageFolder,
+};
+
+const REFUSED_CHECKS = {
+  "refused reload": checkRefusedReload,
+  "refused restart before notify": checkRefusedRestartBeforeNotify,
+};
 
 async function runChecks(checks) {
   const { server, state } = await startServer();
   let failures = 0;
   try {
+    enableRoot();
     adb("install", "-r", apkPath);
     for (const [name, check] of checks) {
       const startedAt = Date.now();
@@ -369,12 +563,11 @@ async function runChecks(checks) {
 const record = options["skip-build"] ? previousBuild() : build();
 console.log(`testing ${JSON.stringify(record)}`);
 
-const checks = record.withoutLoaderField
-  ? [["refused reload", checkRefusedReload]]
-  : [
-      ["restart reload", checkRestart],
-      ["resume reload", (state) => checkBackgroundReload(state, "resume", "suspend")],
-      ["suspend reload", (state) => checkBackgroundReload(state, "suspend", "resume")],
-    ];
+function selectedChecks() {
+  const available = record.withoutLoaderField ? REFUSED_CHECKS : DEFAULT_CHECKS;
+  const names = options.checks ? options.checks.split(",") : Object.keys(available);
+  names.forEach((name) => assert.ok(available[name], `--checks names unknown check "${name}" for this build`));
+  return names.map((name) => [name, available[name]]);
+}
 
-process.exitCode = (await runChecks(checks)) === 0 ? 0 : 1;
+process.exitCode = (await runChecks(selectedChecks())) === 0 ? 0 : 1;

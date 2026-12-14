@@ -52,6 +52,7 @@
     BOOL _allowed;
     BOOL _restartInProgress;
     NSMutableArray *_restartQueue;
+    NSString *_restartLoadsPendingHash;
 }
 
 RCT_EXPORT_MODULE()
@@ -81,6 +82,7 @@ static NSString *const PendingUpdateKey = @"CODE_PUSH_PENDING_UPDATE";
 static NSString *const PendingUpdateHashKey = @"hash";
 static NSString *const PendingUpdateIsLoadingKey = @"isLoading";
 static NSString *const PendingUpdateReplacesKey = @"replaces";
+static NSString *const PendingUpdateConfirmedBeforeLoadingKey = @"confirmedBeforeLoading";
 
 // These keys are used to inspect/augment the metadata
 // that is associated with an update's package.
@@ -906,6 +908,23 @@ static BOOL binaryIdentityChecked = NO;
            (!packageHash || [pendingUpdate[PendingUpdateHashKey] isEqualToString:packageHash]);
 }
 
++ (BOOL)isPendingUpdateShownToJavaScript:(NSString *)packageHash
+{
+    return [self isPendingUpdate:packageHash]
+        && ![[self storedPendingUpdate][PendingUpdateConfirmedBeforeLoadingKey] boolValue];
+}
+
++ (NSString *)unloadedPendingHash
+{
+    NSRecursiveLock *lock = [CodePushPackage updateLock];
+    [lock lock];
+    @try {
+        return [self isPendingUpdate:nil] ? [self storedPendingUpdate][PendingUpdateHashKey] : nil;
+    } @finally {
+        [lock unlock];
+    }
+}
+
 - (void)loadBundle
 {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1220,6 +1239,7 @@ RCT_EXPORT_METHOD(downloadUpdate:(NSDictionary*)updatePackage
 
     _restartInProgress = YES;
     if (!onlyIfUpdateIsPending || [[self class] isPendingUpdate:nil]) {
+        _restartLoadsPendingHash = [CodePush unloadedPendingHash];
         [self loadBundle];
         CPLog(@"Restarting app.");
         return;
@@ -1270,9 +1290,6 @@ RCT_EXPORT_METHOD(getConfiguration:(RCTPromiseResolveBlock)resolve
     resolve(configuration);
 }
 
-/*
- * This method is the native side of the CodePush.getUpdateMetadata method.
- */
 RCT_EXPORT_METHOD(getUpdateMetadata:(double)updateState
                            resolve:(RCTPromiseResolveBlock)resolve
                            reject:(RCTPromiseRejectBlock)reject)
@@ -1283,36 +1300,20 @@ RCT_EXPORT_METHOD(getUpdateMetadata:(double)updateState
     if (error) {
         return reject([NSString stringWithFormat: @"%lu", (long)error.code], error.localizedDescription, error);
     } else if (package == nil) {
-        // The app hasn't downloaded any CodePush updates yet,
-        // so we simply return nil regardless if the user
-        // wanted to retrieve the pending or running update.
         return resolve(nil);
     }
 
-    // We have a CodePush update, so let's see if it's currently in a pending state.
-    BOOL currentUpdateIsPending = [[self class] isPendingUpdate:[package objectForKey:PackageHashKey]];
+    BOOL currentUpdateIsPending = [[self class] isPendingUpdateShownToJavaScript:[package objectForKey:PackageHashKey]];
 
     if (updateState == CodePushUpdateStatePending && !currentUpdateIsPending) {
-        // The caller wanted a pending update
-        // but there isn't currently one.
         resolve(nil);
     } else if (updateState == CodePushUpdateStateRunning && currentUpdateIsPending) {
-        // The caller wants the running update, but the current
-        // one is pending, so we need to grab the previous.
         resolve([CodePushPackage getPreviousPackage:&error]);
     } else {
-        // The current package satisfies the request:
-        // 1) Caller wanted a pending, and there is a pending update
-        // 2) Caller wanted the running update, and there isn't a pending
-        // 3) Caller wants the latest update, regardless if it's pending or not
         if (isRunningBinaryVersion) {
-            // This only matters in Debug builds. Since we do not clear "outdated" updates,
-            // we need to indicate to the JS side that somehow we have a current update on
-            // disk that is not actually running.
             [package setObject:@(YES) forKey:@"_isDebugOnly"];
         }
 
-        // Enable differentiating pending vs. non-pending updates
         [package setObject:@(currentUpdateIsPending) forKey:PackageIsPendingKey];
         resolve(package);
     }
@@ -1441,16 +1442,38 @@ RCT_EXPORT_METHOD(isFirstRun:(NSString *)packageHash
     resolve(@(isFirstRun));
 }
 
-/*
- * This method is the native side of the CodePush.notifyApplicationReady() method.
- */
 RCT_EXPORT_METHOD(notifyApplicationReady:(RCTPromiseResolveBlock)resolve
                                 reject:(RCTPromiseRejectBlock)reject)
 {
     if (![CodePushPackage updatesDisabledForProcess]) {
-        [CodePush removePendingUpdate];
+        [self settlePendingUpdateOnReady];
     }
     resolve(nil);
+}
+
+- (void)settlePendingUpdateOnReady
+{
+    NSRecursiveLock *lock = [CodePushPackage updateLock];
+    [lock lock];
+    @try {
+        NSDictionary *pendingUpdate = [CodePush storedPendingUpdate];
+        if (!pendingUpdate) {
+            [CodePush removePendingUpdate];
+        } else if ([pendingUpdate[PendingUpdateHashKey] isEqualToString:_restartLoadsPendingHash]) {
+            CPLog(@"Leaving the pending update to the restart this JavaScript context started.");
+            _isFirstRunAfterUpdate = NO;
+        } else if ([pendingUpdate[PendingUpdateIsLoadingKey] boolValue]) {
+            [CodePush removePendingUpdate];
+        } else {
+            CPLog(@"Keeping the pending update, which has not run yet, for the next restart.");
+            NSMutableDictionary *keptUpdate = [pendingUpdate mutableCopy];
+            keptUpdate[PendingUpdateConfirmedBeforeLoadingKey] = @YES;
+            [CodePush restorePendingUpdate:keptUpdate];
+            _isFirstRunAfterUpdate = NO;
+        }
+    } @finally {
+        [lock unlock];
+    }
 }
 
 RCT_EXPORT_METHOD(allow:(RCTPromiseResolveBlock)resolve

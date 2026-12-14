@@ -127,7 +127,10 @@ Prove the client auto-reverts a bad update:
 `test/expo/reload-cycle.mjs` checks that a CodePush reload runs the new bundle in
 an Expo app. It needs no Aether account. The script creates an Expo app, installs
 this SDK and `@aetherpush/expo-code-push-plugin`, builds the Android **Release**
-APK, and serves two updates from your machine.
+APK, and serves three updates from your machine: two that run, and one that
+throws before it calls `notifyAppReady()`. The script reads the app's
+`CodePush.xml` through `adb root`, so the emulator image must allow it (a Google
+APIs image does; a Google Play image does not).
 
 Boot an emulator first, and point `JAVA_HOME` at a 17 JDK. Run one Expo SDK at a
 time (`55`, `56` or `57`):
@@ -136,10 +139,10 @@ time (`55`, `56` or `57`):
 node test/expo/reload-cycle.mjs --expo 57 --work-dir /tmp/reload-cycle-57
 ```
 
-The script runs three checks. The first installs two updates in a row and reloads
-each one through `restartApp()`. The other two install one update each, and
-reload through a resume and through a suspend. A check passes only when all of
-these hold:
+The first three checks reload into an update. `restart reload` installs two
+updates in a row and reloads each one through `restartApp()`. `resume reload`
+and `suspend reload` install one update each and reload through that event. Each
+passes only when all of these hold:
 
 - The update's JavaScript reports itself as running, with the update's label.
 - logcat shows `Loading JS bundle from` with the update's path.
@@ -147,12 +150,33 @@ these hold:
   new process.
 - For a resume or a suspend, logcat names that event as the one that reloaded.
 
+The other five cover an update that waits while a bundle other than its own
+calls `notifyAppReady()`. The pending record must survive that call.
+
+- `reload rollback`: the app installs the throwing update with `ON_NEXT_RESTART`
+  and reloads through Expo's `reloadAppAsync()`. The binary bundle runs again in
+  the same process. The update crashes on the next cold start, and the launch
+  after it rolls back.
+- `reload on installed`: the app calls `reloadAppAsync()` whenever `sync()`
+  reports `UPDATE_INSTALLED`. The binary bundle starts exactly twice in one
+  process. The update runs on the next cold start, its own confirmation removes
+  the record, it is reported once, and a further cold start does not roll it
+  back.
+- `reload after update`: a process that restarted into one update installs a
+  second and reloads. The second update is not reported until it runs.
+- `restart before notify`: the binary installs the throwing update, calls
+  `restartApp(true)`, then `notifyAppReady()`. That call must leave the record to
+  the restart, and the launch after the crash rolls back.
+- `missing package folder`: the folder of a waiting update is deleted. The next
+  cold start removes the record and runs the binary.
+
 `--work-dir` must be new, empty, or a folder from an earlier run. Each build
 deletes and recreates the app in it.
 
 | Option | Use |
 | --- | --- |
-| `--without-loader-field` | Renames the field the SDK replaces in Expo's host. The app must refuse the reload, keep the update pending, and run it on the next cold start |
+| `--without-loader-field` | Renames the field the SDK replaces in Expo's host and runs two checks in place of the others. `refused reload`: the app refuses the reload, keeps the update pending, and runs it on the next cold start. `refused restart before notify`: after the refused restart, the binary's `notifyAppReady()` keeps the record, and the throwing update rolls back after its crash |
+| `--checks <names>` | Runs only the named checks, separated by commas |
 | `--minify` | Builds the APK with R8, which checks the SDK's ProGuard rules |
 | `--sdk-package <file.tgz>` | Tests a packed SDK other than this checkout |
 | `--skip-build` | Runs the checks again on the app already in `--work-dir`. It takes no other build option |

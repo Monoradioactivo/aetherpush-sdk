@@ -370,7 +370,9 @@ codePush.restartApp(onlyIfUpdateIsPending: Boolean = false): void;
 
 Immediately restarts the app. If a truthy value is provided to the `onlyIfUpdateIsPending` parameter, then the app will only restart if there is actually a pending update waiting to be applied.
 
-On Android with the New Architecture, the app does not restart when a newer bundle is waiting and the SDK cannot point the React host at it. It logs a line that starts with `[CodePush] Not reloading`, and the app runs that bundle on the next cold start. A pending update stays pending until then, unless the app reloads its JavaScript some other way first and calls `notifyAppReady` again. In that case the update still runs on the next cold start, but without automatic rollback, and its install is not reported as successful.
+On Android with the New Architecture, the app does not restart when a newer bundle is waiting and the SDK cannot point the React host at it. It logs a line that starts with `[CodePush] Not reloading`, and the app runs that bundle on the next cold start. A pending update stays pending until then.
+
+A waiting update is confirmed only by a `notifyAppReady` call from its own bundle. A call from another bundle leaves it waiting: for example, a call made after installing with `ON_NEXT_RESTART` or `ON_NEXT_RESUME`, or one from the bundle that runs again after a JavaScript reload the SDK did not start, such as Expo's `reloadAppAsync()` on Android. Each update must call `notifyAppReady` once it runs. If it never does, it rolls back on the next launch; when it does, its install is reported. After a call that keeps the update waiting, and until the update runs, `getUpdateMetadata(UpdateState.PENDING)` resolves to `null` and `getUpdateMetadata()` resolves to the waiting update with `isPending` set to `false`, while `restartApp(true)` still restarts into it wherever the SDK can reload the host.
 
 This method is for advanced scenarios, and is primarily useful when the following conditions are true:
 
@@ -589,6 +591,6 @@ This enum specifies the state that an update is currently in, and can be specifi
 
 * __codePush.UpdateState.RUNNING__ *(0)* - Indicates that an update represents the version of the app that is currently running. This can be useful for identifying attributes about the app, for scenarios such as displaying the release description in a "what's new?" dialog or reporting the latest version to an analytics and/or crash reporting service.
 
-* __codePush.UpdateState.PENDING__ *(1)* - Indicates than an update has been installed, but the app hasn't been restarted yet in order to apply it. This can be useful for determining whether there is a pending update, which you may want to force a programmatic restart (via `restartApp`) in order to apply.
+* __codePush.UpdateState.PENDING__ *(1)* - Indicates than an update has been installed, but the app hasn't been restarted yet in order to apply it. This can be useful for determining whether there is a pending update, which you may want to force a programmatic restart (via `restartApp`) in order to apply. It resolves to `null` for an update still waiting after a `notifyAppReady` call from another bundle (see `codePush.restartApp`), although `restartApp(true)` still restarts into it wherever the SDK can reload the host.
 
 * __codePush.UpdateState.LATEST__ *(2)* - Indicates than an update represents the latest available release, and can be either currently running or pending.
