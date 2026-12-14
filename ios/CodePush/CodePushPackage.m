@@ -144,6 +144,15 @@ static NSMutableSet<NSString *> *stagingEntriesOwnedByProcess = nil;
     }
 }
 
++ (NSString *)loadedPackageHash
+{
+    NSRecursiveLock *lock = [self updateLock];
+    [lock lock];
+    NSString *packageHash = loadedPackageHash;
+    [lock unlock];
+    return packageHash;
+}
+
 + (NSError *)updatesDisabledError
 {
     return [CodePushErrorUtils transientErrorWithMessage:@"Updates are unavailable in this process because the stored update state could not be checked. They resume on the next launch."];

@@ -288,7 +288,10 @@ rolls back too. Confirm early: an app that waits for a later screen to call
 `notifyAppReady()` rolls back the update whenever the app is quit or killed
 before reaching that screen, and so does a host that resolves the URL at launch
 but starts React Native only later. Both rules hold on the old and the New
-Architecture.
+Architecture. A host built with a fixed bundle URL is the exception: a reload
+that CodePush did not start runs its launch bundle again, and so does a
+CodePush restart on the New Architecture, so a waiting update can wait until
+the next cold start (see `restartApp` in [docs/api-js.md](docs/api-js.md)).
 
 You can inspect what is running with `CodePush.getUpdateMetadata()` and control
 restarts by hand with `CodePush.allowRestart()`, `CodePush.disallowRestart()`,

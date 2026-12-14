@@ -1,6 +1,7 @@
 #if __has_include(<React/RCTAssert.h>)
 #import <React/RCTAssert.h>
 #import <React/RCTBridgeModule.h>
+#import <React/RCTBundleManager.h>
 #import <React/RCTConvert.h>
 #import <React/RCTEventDispatcher.h>
 #import <React/RCTRootView.h>
@@ -53,6 +54,7 @@
     BOOL _restartInProgress;
     NSMutableArray *_restartQueue;
     NSString *_restartLoadsPendingHash;
+    BOOL _updateStateInitialized;
 }
 
 RCT_EXPORT_MODULE()
@@ -100,6 +102,11 @@ static NSString *loadingMarkedHash = nil;
 static BOOL loadingMarkAwaitsModule = NO;
 static BOOL moduleCreatedInProcess = NO;
 static BOOL resolvingBundleForReload = NO;
+static BOOL loadingMarkFromReload = NO;
+static NSDictionary *pendingUpdateBeforeLoadingMark = nil;
+static BOOL runningBinaryBeforeReloadResolve = NO;
+static NSString *loadedPackageHashBeforeReloadResolve = nil;
+static NSHashTable *hostsThatReloadTheirLaunchBundle = nil;
 
 // These values are used to save the NS bundle, name, extension and subdirectory
 // for the JS bundle in the binary.
@@ -530,6 +537,7 @@ static BOOL binaryIdentityChecked = NO;
 
 #pragma mark - Private API methods
 
+@synthesize bundleManager = _bundleManager;
 @synthesize methodQueue = _methodQueue;
 @synthesize pauseCallback = _pauseCallback;
 @synthesize paused = _paused;
@@ -669,10 +677,19 @@ static BOOL binaryIdentityChecked = NO;
         [lock lock];
         moduleCreatedInProcess = YES;
         [lock unlock];
-        [self initializeUpdateAfterRestart];
+        self.paused = YES;
     }
 
     return self;
+}
+
+- (void)initialize
+{
+    if (_updateStateInitialized) {
+        return;
+    }
+    _updateStateInitialized = YES;
+    [self initializeUpdateAfterRestart];
 }
 
 - (void)initializeUpdateAfterRestart
@@ -680,11 +697,12 @@ static BOOL binaryIdentityChecked = NO;
 #ifdef DEBUG
     [self clearDebugUpdates];
 #endif
-    self.paused = YES;
     if ([CodePushPackage updatesDisabledForProcess]) {
         return;
     }
 
+    RCTBundleManager *bundleManager = self.bundleManager;
+    NSURL *loadedBundleURL = bundleManager.bundleURL;
     NSRecursiveLock *lock = [CodePushPackage updateLock];
     [lock lock];
     @try {
@@ -694,21 +712,69 @@ static BOOL binaryIdentityChecked = NO;
         }
 
         NSString *pendingPackageHash = pendingUpdate[PendingUpdateHashKey];
-        _isFirstRunAfterUpdate = YES;
+        BOOL loadsAnotherBundle = [CodePush bundleURL:loadedBundleURL loadsAnotherBundleThanPackage:pendingPackageHash];
+        if (!loadsAnotherBundle) {
+            [CodePush forgetHostReloadingItsLaunchBundle:bundleManager];
+        }
+
         if (![pendingUpdate[PendingUpdateIsLoadingKey] boolValue]) {
+            if (loadsAnotherBundle) {
+                CPLog(@"Keeping the pending update unloaded, because this JavaScript context runs another bundle.");
+                return;
+            }
+            _isFirstRunAfterUpdate = YES;
             [CodePush savePendingUpdate:pendingPackageHash
                               isLoading:YES];
             loadingMarkedHash = pendingPackageHash;
             loadingMarkAwaitsModule = NO;
+            loadingMarkFromReload = NO;
+            pendingUpdateBeforeLoadingMark = nil;
         } else if (loadingMarkAwaitsModule && [pendingPackageHash isEqualToString:loadingMarkedHash]) {
+            if (loadsAnotherBundle && loadingMarkFromReload) {
+                CPLog(@"Putting the pending update back to unloaded, because the React host reloaded its launch bundle instead.");
+                [CodePush undoReloadLoadingMarkTheHostDidNotLoad];
+                [CodePush rememberHostReloadingItsLaunchBundle:bundleManager];
+                return;
+            }
+            _isFirstRunAfterUpdate = YES;
             loadingMarkAwaitsModule = NO;
+            loadingMarkFromReload = NO;
+            pendingUpdateBeforeLoadingMark = nil;
         } else {
+            _isFirstRunAfterUpdate = YES;
             CPLog(@"Update did not finish loading the last time, rolling back to a previous version.");
             needToReportRollback = [self rollbackPackage];
         }
     } @finally {
         [lock unlock];
     }
+}
+
++ (void)rememberHostReloadingItsLaunchBundle:(RCTBundleManager *)bundleManager
+{
+    if (!bundleManager) {
+        return;
+    }
+    if (!hostsThatReloadTheirLaunchBundle) {
+        hostsThatReloadTheirLaunchBundle = [NSHashTable weakObjectsHashTable];
+    }
+    [hostsThatReloadTheirLaunchBundle addObject:bundleManager];
+}
+
++ (void)forgetHostReloadingItsLaunchBundle:(RCTBundleManager *)bundleManager
+{
+    if (bundleManager) {
+        [hostsThatReloadTheirLaunchBundle removeObject:bundleManager];
+    }
+}
+
++ (BOOL)hostReloadsItsLaunchBundle:(RCTBundleManager *)bundleManager
+{
+    NSRecursiveLock *lock = [CodePushPackage updateLock];
+    [lock lock];
+    BOOL reloadsLaunchBundle = bundleManager && [hostsThatReloadTheirLaunchBundle containsObject:bundleManager];
+    [lock unlock];
+    return reloadsLaunchBundle;
 }
 
 + (NSDictionary *)storedPendingUpdate
@@ -775,10 +841,56 @@ static BOOL binaryIdentityChecked = NO;
         return;
     }
 
+    pendingUpdateBeforeLoadingMark = [pendingUpdate copy];
+    loadingMarkFromReload = resolvingBundleForReload;
     [self savePendingUpdate:packageHash
                   isLoading:YES];
     loadingMarkedHash = packageHash;
     loadingMarkAwaitsModule = YES;
+}
+
++ (void)undoReloadLoadingMarkTheHostDidNotLoad
+{
+    [self restorePendingUpdate:pendingUpdateBeforeLoadingMark];
+    isRunningBinaryVersion = runningBinaryBeforeReloadResolve;
+    [CodePushPackage setLoadedPackageHash:loadedPackageHashBeforeReloadResolve];
+    loadingMarkedHash = nil;
+    loadingMarkAwaitsModule = NO;
+    loadingMarkFromReload = NO;
+    pendingUpdateBeforeLoadingMark = nil;
+}
+
++ (BOOL)bundleURL:(NSURL *)bundleURL loadsAnotherBundleThanPackage:(NSString *)packageHash
+{
+    if (![bundleURL isFileURL]) {
+        return NO;
+    }
+
+    NSDictionary *packageMetadata = [CodePushPackage getPackage:packageHash error:nil];
+    NSString *packageBundlePath = packageMetadata ? [CodePushPackage bundleFilePathInPackageFolder:[CodePushPackage getPackageFolderPath:packageHash]
+                                                                                           metadata:packageMetadata] : nil;
+    if (!packageBundlePath) {
+        return NO;
+    }
+
+    id loadedFile = [self fileIdentifierAtURL:bundleURL];
+    id packageFile = [self fileIdentifierAtURL:[NSURL fileURLWithPath:packageBundlePath]];
+    if (!loadedFile || !packageFile || [loadedFile isEqual:packageFile]) {
+        return NO;
+    }
+
+    CPLog(@"This JavaScript context runs another bundle than the pending update: %@ instead of %@.", bundleURL.path, packageBundlePath);
+    return YES;
+}
+
++ (id)fileIdentifierAtURL:(NSURL *)fileURL
+{
+    NSURL *uncachedURL = [NSURL fileURLWithPath:fileURL.path];
+    id fileIdentifier = nil;
+    if (![uncachedURL getResourceValue:&fileIdentifier forKey:NSURLFileResourceIdentifierKey error:nil]) {
+        return nil;
+    }
+    return fileIdentifier;
 }
 
 + (NSDictionary *)updateRecordForPackage:(NSDictionary *)package
@@ -941,6 +1053,8 @@ static BOOL binaryIdentityChecked = NO;
     NSRecursiveLock *lock = [CodePushPackage updateLock];
     [lock lock];
     resolvingBundleForReload = YES;
+    runningBinaryBeforeReloadResolve = isRunningBinaryVersion;
+    loadedPackageHashBeforeReloadResolve = [CodePushPackage loadedPackageHash];
     @try {
         return [self bundleURL];
     } @finally {
@@ -1238,7 +1352,9 @@ RCT_EXPORT_METHOD(downloadUpdate:(NSDictionary*)updatePackage
     }
 
     _restartInProgress = YES;
-    if (!onlyIfUpdateIsPending || [[self class] isPendingUpdate:nil]) {
+    if ([CodePush hostReloadsItsLaunchBundle:self.bundleManager] && [[self class] isPendingUpdate:nil]) {
+        CPLog(@"Not reloading: this React host reloads its launch bundle, so the pending update waits for the next cold start.");
+    } else if (!onlyIfUpdateIsPending || [[self class] isPendingUpdate:nil]) {
         _restartLoadsPendingHash = [CodePush unloadedPendingHash];
         [self loadBundle];
         CPLog(@"Restarting app.");

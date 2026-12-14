@@ -451,6 +451,8 @@ const ScenarioInstallOnSuspendWithRevert = "scenarioInstallOnSuspendWithRevert.j
 const ScenarioInstallOnRestartWithRevert = "scenarioInstallOnRestartWithRevert.js";
 const ScenarioInstallOnRestartThenNotify = "scenarioInstallOnRestartThenNotify.js";
 const ScenarioInstallOnRestartThenReload = "scenarioInstallOnRestartThenReload.js";
+const ScenarioInstallOnRestartThenFixedUrlReload = "scenarioInstallOnRestartThenFixedUrlReload.js";
+const ScenarioInstallOnRestartThenFixedUrlRestart = "scenarioInstallOnRestartThenFixedUrlRestart.js";
 const ScenarioInstallWithRevert = "scenarioInstallWithRevert.js";
 const ScenarioInstallRestart2x = "scenarioInstallRestart2x.js";
 const ScenarioSync1x = "scenarioSync.js";
@@ -1178,6 +1180,173 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                             .done(() => { done(); }, (e) => { done(e); });
                     });
             }, ScenarioInstallOnRestartThenReload);
+
+        const FixedBundleURLHandedOut = "FIXED_BUNDLE_URL_HANDED_OUT";
+        const FirstRunFalse = "FIRST_RUN_FALSE";
+        const RestartRefused = "RESTART_REFUSED";
+
+        TestBuilder.describe("localPackage installOnNextRestart fixedBundleURLReload",
+            () => {
+                if (!(targetPlatform instanceof RNIOS)) return;
+
+                const expectInstallThenLaunchBundleAgain = (): Q.Promise<void> => ServerUtil.expectTestMessages([
+                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                    ServerUtil.TestMessage.UPDATE_INSTALLED,
+                    FixedBundleURLHandedOut,
+                    ServerUtil.TestMessage.NOTIFY_APP_READY_SUCCESS,
+                    FirstRunFalse]);
+
+                TestBuilder.it("localPackage.installOnNextRestart.fixedBundleURLReload.dorevert", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateDeviceReady, "Update 1")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return expectInstallThenLaunchBundleAgain();
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
+                            })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+
+                TestBuilder.it("localPackage.installOnNextRestart.fixedBundleURLReload.norevert", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateNotifyApplicationReady, "Update 1 (good update)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return expectInstallThenLaunchBundleAgain();
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+            }, ScenarioInstallOnRestartThenFixedUrlReload);
+
+        TestBuilder.describe("localPackage installOnNextRestart fixedBundleURLRestart",
+            () => {
+                if (!(targetPlatform instanceof RNIOS)) return;
+
+                const restartRunsLaunchBundle = !TestConfig.isOldArchitecture;
+                const expectInstallThenRestart = (): Q.Promise<void> => ServerUtil.expectTestMessages(restartRunsLaunchBundle
+                    ? [
+                        ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                        ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                        ServerUtil.TestMessage.UPDATE_INSTALLED,
+                        FixedBundleURLHandedOut,
+                        ServerUtil.TestMessage.NOTIFY_APP_READY_SUCCESS,
+                        FirstRunFalse,
+                        RestartRefused]
+                    : [
+                        ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                        ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                        ServerUtil.TestMessage.UPDATE_INSTALLED,
+                        FixedBundleURLHandedOut,
+                        ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                const restartIntoUpdateIfLaunchBundleRan = (): Q.Promise<void> => {
+                    if (!restartRunsLaunchBundle) return Q<void>(null);
+                    targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                    return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                };
+
+                TestBuilder.it("localPackage.installOnNextRestart.fixedBundleURLRestart.dorevert", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateDeviceReady, "Update 1")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return expectInstallThenRestart();
+                            })
+                            .then<void>(restartIntoUpdateIfLaunchBundleRan)
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
+                            })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+
+                TestBuilder.it("localPackage.installOnNextRestart.fixedBundleURLRestart.norevert", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateNotifyApplicationReady, "Update 1 (good update)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return expectInstallThenRestart();
+                            })
+                            .then<void>(restartIntoUpdateIfLaunchBundleRan)
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+            }, ScenarioInstallOnRestartThenFixedUrlRestart);
+
+        TestBuilder.describe("localPackage installOnNextRestart fixedBundleURLRestart fromUpdate",
+            () => {
+                if (!(targetPlatform instanceof RNIOS) || TestConfig.isOldArchitecture) return;
+
+                TestBuilder.it("localPackage.installOnNextRestart.fixedBundleURLRestart.fromUpdate", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, ScenarioInstallOnRestartThenFixedUrlRestart, "Update 1 (fixed host)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return ServerUtil.expectTestMessages([
+                                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                                    ServerUtil.TestMessage.UPDATE_INSTALLED]);
+                            })
+                            .then<string>(() => {
+                                ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+                                return setupUpdateScenario(projectManager, targetPlatform, UpdateDeviceReady, "Update 2 (bad update)");
+                            })
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([
+                                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                                    ServerUtil.TestMessage.UPDATE_INSTALLED,
+                                    FixedBundleURLHandedOut,
+                                    ServerUtil.TestMessage.NOTIFY_APP_READY_SUCCESS,
+                                    FirstRunFalse,
+                                    RestartRefused]);
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
+                            })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+            }, ScenarioInstallOnRestartWithRevert);
 
         TestBuilder.describe("#codePush.restartApplication",
             () => {
