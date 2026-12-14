@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.5](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.4...v1.5.5) (2026-12-14)
+
+
+### Bug Fixes
+
+* **sdk:** keep rollback for an update that waits through a JavaScript reload ([#134](https://github.com/Monoradioactivo/aetherpush-sdk/issues/134)) ([8db5995](https://github.com/Monoradioactivo/aetherpush-sdk/commit/8db59951d0d7a2bb6b8c12db83033812bb5774c7))
+
 ## [1.5.4](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.3...v1.5.4) (2026-12-13)
 
 
