@@ -64,6 +64,7 @@ public class CodePushNativeModuleImpl {
 
     private  boolean _allowed = true;
     private  boolean _restartInProgress = false;
+    private volatile String mRestartLoadsPendingHash = null;
     private  ArrayList<Boolean> _restartQueue = new ArrayList<>();
 
     public CodePushNativeModuleImpl(ReactApplicationContext reactContext, CodePush codePush, CodePushUpdateManager codePushUpdateManager, CodePushTelemetryManager codePushTelemetryManager, SettingsManager settingsManager) {
@@ -157,6 +158,46 @@ public class CodePushNativeModuleImpl {
         }
     }
 
+    private static final class PendingUpdateBeforeReload {
+        final JSONObject record;
+        final boolean didUpdate;
+
+        PendingUpdateBeforeReload(JSONObject record, boolean didUpdate) {
+            this.record = record;
+            this.didUpdate = didUpdate;
+        }
+    }
+
+    private PendingUpdateBeforeReload markPendingUpdateLoading() {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            PendingUpdateBeforeReload before = new PendingUpdateBeforeReload(mSettingsManager.getPendingUpdate(), mCodePush.didUpdate());
+            mCodePush.initializeUpdateAfterRestart();
+            return before;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void undoMarkAfterFailedReload(PendingUpdateBeforeReload before) {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            JSONObject markedRecord = mSettingsManager.getPendingUpdate();
+            boolean recordIsTheMarkedOne = before.record != null && markedRecord != null
+                    && markedRecord.optBoolean(CodePushConstants.PENDING_UPDATE_IS_LOADING_KEY)
+                    && !before.record.optBoolean(CodePushConstants.PENDING_UPDATE_IS_LOADING_KEY)
+                    && markedRecord.optString(CodePushConstants.PENDING_UPDATE_HASH_KEY).equals(before.record.optString(CodePushConstants.PENDING_UPDATE_HASH_KEY));
+            if (recordIsTheMarkedOne) {
+                mSettingsManager.restorePendingUpdate(before.record);
+                mCodePush.setDidUpdate(before.didUpdate);
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private boolean loadBundle() {
         if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
             try {
@@ -183,8 +224,13 @@ public class CodePushNativeModuleImpl {
                     return false;
                 }
 
-                reactHost.reload("CodePush triggers reload");
-                mCodePush.initializeUpdateAfterRestart();
+                PendingUpdateBeforeReload pendingUpdateBeforeReload = markPendingUpdateLoading();
+                try {
+                    reactHost.reload("CodePush triggers reload");
+                } catch (RuntimeException e) {
+                    undoMarkAfterFailedReload(pendingUpdateBeforeReload);
+                    throw e;
+                }
             } catch (Exception e) {
                 CodePushUtils.log("Failed to load the bundle, falling back to restarting the Activity (if it exists). " + e.getMessage());
                 return loadBundleLegacy();
@@ -218,11 +264,17 @@ public class CodePushNativeModuleImpl {
                 new Handler(Looper.getMainLooper()).post(new Runnable() {
                     @Override
                     public void run() {
+                        PendingUpdateBeforeReload pendingUpdateBeforeReload;
                         try {
-
-                            instanceManager.recreateReactContextInBackground();
-                            mCodePush.initializeUpdateAfterRestart();
+                            pendingUpdateBeforeReload = markPendingUpdateLoading();
                         } catch (Exception e) {
+                            loadBundleLegacy();
+                            return;
+                        }
+                        try {
+                            instanceManager.recreateReactContextInBackground();
+                        } catch (Exception e) {
+                            undoMarkAfterFailedReload(pendingUpdateBeforeReload);
                             loadBundleLegacy();
                         }
                     }
@@ -306,6 +358,19 @@ public class CodePushNativeModuleImpl {
         return reactApplication.getReactHost();
     }
 
+    private String unloadedPendingHash() {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            if (!mSettingsManager.isPendingUpdate(null)) {
+                return null;
+            }
+            return mSettingsManager.getPendingUpdate().optString(CodePushConstants.PENDING_UPDATE_HASH_KEY);
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void restartAppInternal(boolean onlyIfUpdateIsPending) {
         if (this._restartInProgress) {
             CodePushUtils.log("Restart request queued until the current restart is completed");
@@ -319,10 +384,14 @@ public class CodePushNativeModuleImpl {
 
         this._restartInProgress = true;
         boolean shouldRestart = !onlyIfUpdateIsPending || mSettingsManager.isPendingUpdate(null);
-        if (shouldRestart && loadBundle()) {
-            clearLifecycleEventListener();
-            CodePushUtils.log("Restarting app");
-            return;
+        if (shouldRestart) {
+            mRestartLoadsPendingHash = unloadedPendingHash();
+            if (loadBundle()) {
+                clearLifecycleEventListener();
+                CodePushUtils.log("Restarting app");
+                return;
+            }
+            mRestartLoadsPendingHash = null;
         }
 
         this._restartInProgress = false;
@@ -593,7 +662,7 @@ public class CodePushNativeModuleImpl {
 
                     if (currentPackage.has(CodePushConstants.PACKAGE_HASH_KEY)) {
                         String currentHash = currentPackage.optString(CodePushConstants.PACKAGE_HASH_KEY, null);
-                        currentUpdateIsPending = mSettingsManager.isPendingUpdate(currentHash);
+                        currentUpdateIsPending = mSettingsManager.isPendingUpdateShownToJavaScript(currentHash);
                     }
 
                     if (updateState == CodePushUpdateState.PENDING.getValue() && !currentUpdateIsPending) {
@@ -648,7 +717,7 @@ public class CodePushNativeModuleImpl {
                                 return null;
                             }
                         }
-                    } else if (mCodePush.didUpdate()) {
+                    } else if (mCodePush.didUpdate() && mRestartLoadsPendingHash == null) {
                         JSONObject currentPackage = mUpdateManager.getCurrentPackage();
                         if (currentPackage != null) {
                             WritableMap newPackageStatusReport = mTelemetryManager.getUpdateReport(CodePushUtils.convertJsonObjectToWritable(currentPackage));
@@ -838,7 +907,7 @@ public class CodePushNativeModuleImpl {
         lock.lock();
         try {
             if (!CodePushProcessState.isUpdateStorageUnavailable()) {
-                mSettingsManager.removePendingUpdate();
+                settlePendingUpdateOnReady();
             }
         } finally {
             lock.unlock();
@@ -849,6 +918,21 @@ public class CodePushNativeModuleImpl {
         } catch(CodePushUnknownException e) {
             CodePushUtils.log(e);
             promise.reject(e);
+        }
+    }
+
+    private void settlePendingUpdateOnReady() {
+        JSONObject pendingUpdate = mSettingsManager.getPendingUpdate();
+        if (pendingUpdate == null) {
+            mSettingsManager.removePendingUpdate();
+        } else if (pendingUpdate.optString(CodePushConstants.PENDING_UPDATE_HASH_KEY).equals(mRestartLoadsPendingHash)) {
+            CodePushUtils.log("Leaving the pending update to the restart this JavaScript context started.");
+        } else if (pendingUpdate.optBoolean(CodePushConstants.PENDING_UPDATE_IS_LOADING_KEY)) {
+            mSettingsManager.removePendingUpdate();
+        } else {
+            CodePushUtils.log("Keeping the pending update, which has not run yet, for the next restart.");
+            mSettingsManager.keepPendingUpdateConfirmedBeforeLoading(pendingUpdate);
+            mCodePush.setDidUpdate(false);
         }
     }
 

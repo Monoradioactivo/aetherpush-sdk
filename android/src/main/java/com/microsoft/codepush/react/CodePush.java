@@ -222,6 +222,10 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
         return sDidUpdate;
     }
 
+    void setDidUpdate(boolean didUpdate) {
+        sDidUpdate = didUpdate;
+    }
+
     public String getAppVersion() {
         return sAppVersion;
     }
@@ -433,7 +437,15 @@ public class CodePush extends BaseReactPackage implements ReactPackage {
                 }
             }
 
-            if (packageMetadata == null || !isPackageBundleLatest(packageMetadata) && hasBinaryVersionChanged(packageMetadata)) {
+            if (packageMetadata == null) {
+                if (!pendingUpdate.optBoolean(CodePushConstants.PENDING_UPDATE_IS_LOADING_KEY)) {
+                    CodePushUtils.log("Removing the pending update record of a package that cannot be read.");
+                    mSettingsManager.removePendingUpdate();
+                }
+                return;
+            }
+
+            if (!isPackageBundleLatest(packageMetadata) && hasBinaryVersionChanged(packageMetadata)) {
                 CodePushUtils.log("Skipping initializeUpdateAfterRestart(), binary version is newer");
                 return;
             }

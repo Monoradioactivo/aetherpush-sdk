@@ -81,6 +81,24 @@ public class SettingsManager {
                 (packageHash == null || packageHash.equals(pendingUpdate.optString(CodePushConstants.PENDING_UPDATE_HASH_KEY)));
     }
 
+    public boolean isPendingUpdateShownToJavaScript(String packageHash) {
+        if (!isPendingUpdate(packageHash)) {
+            return false;
+        }
+        JSONObject pendingUpdate = getPendingUpdate();
+        return pendingUpdate != null && !pendingUpdate.optBoolean(CodePushConstants.PENDING_UPDATE_CONFIRMED_BEFORE_LOADING_KEY);
+    }
+
+    public void keepPendingUpdateConfirmedBeforeLoading(JSONObject pendingUpdate) {
+        try {
+            JSONObject keptUpdate = new JSONObject(pendingUpdate.toString());
+            keptUpdate.put(CodePushConstants.PENDING_UPDATE_CONFIRMED_BEFORE_LOADING_KEY, true);
+            mSettings.edit().putString(CodePushConstants.PENDING_UPDATE_KEY, keptUpdate.toString()).commit();
+        } catch (JSONException e) {
+            throw new CodePushUnknownException("Unable to keep the pending update.", e);
+        }
+    }
+
     public void removeFailedUpdates() {
         mSettings.edit().remove(CodePushConstants.FAILED_UPDATES_KEY).commit();
     }
