@@ -444,6 +444,7 @@ const ScenarioCheckForUpdateCustomKey = "scenarioCheckForUpdateCustomKey.js";
 const ScenarioDisallowRestartImmediate = "scenarioDisallowRestartImmediate.js";
 const ScenarioDisallowRestartOnResume = "scenarioDisallowRestartOnResume.js";
 const ScenarioDisallowRestartOnSuspend = "scenarioDisallowRestartOnSuspend.js";
+const ScenarioAllowRestartRunsQueuedRestart = "scenarioAllowRestartRunsQueuedRestart.js";
 const ScenarioDownloadUpdate = "scenarioDownloadUpdate.js";
 const ScenarioInstall = "scenarioInstall.js";
 const ScenarioInstallOnResumeWithRevert = "scenarioInstallOnResumeWithRevert.js";
@@ -1347,6 +1348,18 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                             .done(() => { done(); }, (e) => { done(e); });
                     });
             }, ScenarioInstallOnRestartWithRevert);
+
+        TestBuilder.describe("#codePush.allowRestart queuedRestartApp",
+            () => {
+                if (!(targetPlatform instanceof RNIOS)) return;
+
+                TestBuilder.it("codePush.allowRestart.queuedRestartApp", false,
+                    (done: Mocha.Done) => {
+                        projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                        ServerUtil.expectTestMessages([FixedBundleURLHandedOut, FixedBundleURLHandedOut])
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+            }, ScenarioAllowRestartRunsQueuedRestart);
 
         TestBuilder.describe("#codePush.restartApplication",
             () => {
