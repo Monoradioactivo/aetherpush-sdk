@@ -6,6 +6,8 @@ import CodePush
 
 @main
 class AppDelegate: RCTAppDelegate {
+  private var launchBundleURL: URL?
+
   override func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
     self.moduleName = "TestCodePush"
     self.dependencyProvider = RCTAppDependencyProvider()
@@ -25,7 +27,22 @@ class AppDelegate: RCTAppDelegate {
 #if DEBUG
     RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")
 #else
-    CodePush.bundleURL();
+    if let launchBundleURL = launchBundleURL, claimFixedBundleURLHandOut() {
+      return launchBundleURL
+    }
+    let resolvedBundleURL = CodePush.bundleURL()
+    if launchBundleURL == nil {
+      launchBundleURL = resolvedBundleURL
+    }
+    return resolvedBundleURL
 #endif
+  }
+
+  private func claimFixedBundleURLHandOut() -> Bool {
+    guard let testReload = NSClassFromString("TestReload") as AnyObject? else {
+      return false
+    }
+    let claimed = testReload.perform(NSSelectorFromString("claimFixedBundleURLHandOut"))?.takeUnretainedValue() as? NSNumber
+    return claimed?.boolValue ?? false
   }
 }

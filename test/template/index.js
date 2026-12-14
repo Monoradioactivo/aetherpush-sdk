@@ -8,6 +8,8 @@ import React, {
 
 import {
     AppRegistry,
+    NativeModules,
+    Platform,
     StyleSheet,
     Text,
     View
@@ -123,7 +125,13 @@ class CODE_PUSH_TEST_APP_NAME extends Component {
     // Test Setup Methods
 
     componentDidMount() {
-        testScenario.startTest(this);
+        if (Platform.OS !== "ios") {
+            testScenario.startTest(this);
+            return;
+        }
+        NativeModules.TestReload.getFixedBundleURLHandOutCount()
+            .then((handOutCount) => handOutCount > 0 && this.sendTestMessage("FIXED_BUNDLE_URL_HANDED_OUT", [handOutCount]))
+            .then(() => testScenario.startTest(this), () => this.sendTestMessage("FIXED_BUNDLE_URL_COUNT_FAILURE"));
     }
 
     getInitialState() {

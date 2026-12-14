@@ -4,7 +4,7 @@ The Objective-C API is made available by importing the `CodePush.h` header into 
 
 #### CodePush
 
-Contains static methods for retreiving the `NSURL` that represents the most recent JavaScript bundle file, and can be passed to the `RCTRootView`'s `initWithBundleURL` method when bootstrapping your app in the `AppDelegate.m` file.
+Contains static methods for retrieving the `NSURL` that represents the most recent JavaScript bundle file. Return it from your app delegate's `bundleURL` or `sourceURLForBridge:` method, as [the iOS setup](setup-ios.md) shows, so that React Native asks for it again on every reload. A URL passed once to an `initWithBundleURL:` initializer stays fixed: a reload that CodePush did not start runs that bundle again, and on the New Architecture so does a CodePush restart, so a waiting update runs only at the next cold start there.
 
 The `CodePush` class' methods can be thought of as composite resolvers which always load the appropriate bundle, in order to accommodate the following scenarios:
 

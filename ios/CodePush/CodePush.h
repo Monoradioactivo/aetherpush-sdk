@@ -172,6 +172,7 @@ typedef NS_ENUM(NSInteger, CodePushRollbackOutcome) {
 + (void)disableUpdatesForProcess;
 + (BOOL)updatesDisabledForProcess;
 + (void)setLoadedPackageHash:(NSString *)packageHash;
++ (NSString *)loadedPackageHash;
 + (BOOL)removeCodePushRoot;
 + (NSString *)bundleFilePathInPackageFolder:(NSString *)packageFolderPath
                                    metadata:(NSDictionary *)metadata;
