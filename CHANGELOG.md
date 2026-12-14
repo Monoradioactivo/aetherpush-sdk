@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.6](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.5...v1.5.6) (2026-12-14)
+
+
+### Bug Fixes
+
+* **ios:** keep rollback through a JavaScript reload on hosts with a fixed bundle URL ([#136](https://github.com/Monoradioactivo/aetherpush-sdk/issues/136)) ([77f296b](https://github.com/Monoradioactivo/aetherpush-sdk/commit/77f296bf0f6b3be2152bf018d58dabfa50234c02))
+
 ## [1.5.5](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.4...v1.5.5) (2026-12-14)
 
 
