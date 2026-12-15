@@ -1,15 +1,9 @@
 "use strict";
-// IMPORTS
 var assert = require("assert");
 var bodyParser = require("body-parser");
 var crypto = require("crypto");
 var express = require("express");
 var Q = require("q");
-//////////////////////////////////////////////////////////////////////////////////////////
-// Use these functions to set up and shut down the server.
-/**
- * Sets up the server that the test app uses to send test messages and check for and download updates.
- */
 function setupServer(targetPlatform) {
     console.log("Setting up server at " + targetPlatform.getServerUrl());
     var app = express();
@@ -58,9 +52,6 @@ function setupServer(targetPlatform) {
     exports.server = app.listen(+targetPlatform.getServerUrl().match(serverPortRegEx)[1]);
 }
 exports.setupServer = setupServer;
-/**
- * Closes the server.
- */
 function cleanupServer() {
     if (exports.server) {
         exports.server.close();
@@ -68,29 +59,18 @@ function cleanupServer() {
     }
 }
 exports.cleanupServer = cleanupServer;
-//////////////////////////////////////////////////////////////////////////////////////////
-// Classes and methods used for sending mock responses to the app.
-/**
- * Class used to mock the codePush.checkForUpdate() response from the server.
- */
 var CheckForUpdateResponseMock = (function () {
     function CheckForUpdateResponseMock() {
     }
     return CheckForUpdateResponseMock;
 }());
 exports.CheckForUpdateResponseMock = CheckForUpdateResponseMock;
-/**
- * The model class of the codePush.checkForUpdate() request to the server.
- */
 var UpdateCheckRequestMock = (function () {
     function UpdateCheckRequestMock() {
     }
     return UpdateCheckRequestMock;
 }());
 exports.UpdateCheckRequestMock = UpdateCheckRequestMock;
-/**
- * Returns a default empty response to give to the app in a checkForUpdate request
- */
 function createDefaultResponse() {
     var defaultResponse = new CheckForUpdateResponseMock();
     defaultResponse.download_url = "";
@@ -107,9 +87,6 @@ function createDefaultResponse() {
     return defaultResponse;
 }
 exports.createDefaultResponse = createDefaultResponse;
-/**
- * Returns a default update response to give to the app in a checkForUpdate request
- */
 function createUpdateResponse(mandatory, targetPlatform, randomHash) {
     if (mandatory === void 0) { mandatory = false; }
     if (randomHash === void 0) { randomHash = true; }
@@ -132,9 +109,6 @@ function createUpdateResponse(mandatory, targetPlatform, randomHash) {
     return updateResponse;
 }
 exports.createUpdateResponse = createUpdateResponse;
-/**
- * Returns a promise that waits for the next set of test messages sent by the app and resolves if that they are equal to the expected messages or rejects if they are not.
- */
 function expectTestMessages(expectedMessages) {
     var deferred = Q.defer();
     var messageIndex = 0;
@@ -142,7 +116,6 @@ function expectTestMessages(expectedMessages) {
     exports.testMessageCallback = function (requestBody) {
         try {
             console.log("Message index: " + messageIndex);
-            // We should ignore duplicated requests. It is only CI issue. 
             if (lastRequestBody === null || !areEqual(requestBody, lastRequestBody)) {
                 if (typeof expectedMessages[messageIndex] === "string") {
                     assert.equal(requestBody.message, expectedMessages[messageIndex]);
@@ -153,7 +126,6 @@ function expectTestMessages(expectedMessages) {
 
                 lastRequestBody = requestBody;
                 
-                /* end of message array */
                 if (++messageIndex === expectedMessages.length) {
                     deferred.resolve(undefined);
                 }
@@ -167,11 +139,6 @@ function expectTestMessages(expectedMessages) {
 }
 exports.expectTestMessages = expectTestMessages;
 ;
-//////////////////////////////////////////////////////////////////////////////////////////
-// Test messages used by the test app to send state information to the server.
-/**
- * Contains all the messages sent from the application to the mock server during tests.
- */
 var TestMessage = (function () {
     function TestMessage() {
     }
@@ -204,9 +171,6 @@ var TestMessage = (function () {
     return TestMessage;
 }());
 exports.TestMessage = TestMessage;
-/**
- * Contains all the messages sent from the mock server back to the application during tests.
- */
 var TestMessageResponse = (function () {
     function TestMessageResponse() {
     }
@@ -214,9 +178,6 @@ var TestMessageResponse = (function () {
     return TestMessageResponse;
 }());
 exports.TestMessageResponse = TestMessageResponse;
-/**
- * Defines the messages sent from the application to the mock server during tests.
- */
 var AppMessage = (function () {
     function AppMessage(message, args) {
         this.message = message;
@@ -228,19 +189,13 @@ var AppMessage = (function () {
     return AppMessage;
 }());
 exports.AppMessage = AppMessage;
-/**
- * Checks if two messages are equal.
- */
 function areEqual(m1, m2) {
-    /* compare objects */
     if (m1 === m2) {
         return true;
     }
-    /* compare messages */
     if (!m1 || !m2 || m1.message !== m2.message) {
         return false;
     }
-    /* compare arguments */
     if (m1.args === m2.args) {
         return true;
     }

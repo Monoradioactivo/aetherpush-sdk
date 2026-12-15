@@ -7,7 +7,7 @@
 #import <React/RCTRootView.h>
 #import <React/RCTUtils.h>
 #import <React/RCTReloadCommand.h>
-#else // back compatibility for RN version < 0.40
+#else
 #import "RCTAssert.h"
 #import "RCTBridgeModule.h"
 #import "RCTConvert.h"
@@ -25,9 +25,6 @@
 #include <unistd.h>
 
 #ifdef RCT_NEW_ARCH_ENABLED
-// The generated spec header is Objective-C++, so it can only be imported from
-// this .mm. Conform to the protocol via a class extension here rather than in
-// CodePush.h, which is imported by plain .m files in the pod.
 #import <RNAetherCodePushSpec/RNAetherCodePushSpec.h>
 
 @interface CodePush () <NativeCodePushSpec>
@@ -45,7 +42,6 @@
     CodePushInstallMode _installMode;
     NSTimer *_appSuspendTimer;
 
-    // Used to coordinate the dispatching of download progress events to JS.
     long long _latestExpectedContentLength;
     long long _latestReceivedConentLength;
     BOOL _didUpdateProgress;
@@ -69,26 +65,19 @@ RCT_EXPORT_MODULE()
 
 #pragma mark - Private constants
 
-// These constants represent emitted events
 static NSString *const DownloadProgressEvent = @"CodePushDownloadProgress";
 
-// These constants represent valid deployment statuses
 static NSString *const DeploymentFailed = @"DeploymentFailed";
 static NSString *const DeploymentSucceeded = @"DeploymentSucceeded";
 
-// These keys represent the names we use to store data in NSUserDefaults
 static NSString *const FailedUpdatesKey = @"CODE_PUSH_FAILED_UPDATES";
 static NSString *const PendingUpdateKey = @"CODE_PUSH_PENDING_UPDATE";
 
-// These keys are already "namespaced" by the PendingUpdateKey, so
-// their values don't need to be obfuscated to prevent collision with app data
 static NSString *const PendingUpdateHashKey = @"hash";
 static NSString *const PendingUpdateIsLoadingKey = @"isLoading";
 static NSString *const PendingUpdateReplacesKey = @"replaces";
 static NSString *const PendingUpdateConfirmedBeforeLoadingKey = @"confirmedBeforeLoading";
 
-// These keys are used to inspect/augment the metadata
-// that is associated with an update's package.
 static NSString *const AppVersionKey = @"appVersion";
 static NSString *const BinaryBundleDateKey = @"binaryDate";
 static NSString *const PackageHashKey = @"packageHash";
@@ -109,14 +98,11 @@ static BOOL runningBinaryBeforeReloadResolve = NO;
 static NSString *loadedPackageHashBeforeReloadResolve = nil;
 static NSHashTable *hostsThatReloadTheirLaunchBundle = nil;
 
-// These values are used to save the NS bundle, name, extension and subdirectory
-// for the JS bundle in the binary.
 static NSBundle *bundleResourceBundle = nil;
 static NSString *bundleResourceExtension = @"jsbundle";
 static NSString *bundleResourceName = @"main";
 static NSString *bundleResourceSubdirectory = nil;
 
-// These keys represent the names we use to store information about the latest rollback
 static NSString *const LatestRollbackInfoKey = @"LATEST_ROLLBACK_INFO";
 static NSString *const LatestRollbackPackageHashKey = @"packageHash";
 static NSString *const LatestRollbackTimeKey = @"time";
@@ -140,7 +126,6 @@ static BOOL binaryIdentityChecked = NO;
 {
     [super initialize];
     if (self == [CodePush class]) {
-        // Use the mainBundle by default.
         bundleResourceBundle = [NSBundle mainBundle];
     }
 }
@@ -516,21 +501,11 @@ static BOOL binaryIdentityChecked = NO;
 
 #pragma mark - Test-only methods
 
-/*
- * This returns a boolean value indicating whether CodePush has
- * been set to run under a test configuration.
- */
 + (BOOL)isUsingTestConfiguration
 {
     return testConfigurationFlag;
 }
 
-/*
- * This is used to enable an environment in which tests can be run.
- * Specifically, it flips a boolean flag that causes bundles to be
- * saved to a test folder and enables the ability to modify
- * installed bundles on the fly from JavaScript.
- */
 + (void)setUsingTestConfiguration:(BOOL)shouldUseTestConfiguration
 {
     testConfigurationFlag = shouldUseTestConfiguration;
@@ -553,12 +528,6 @@ static BOOL binaryIdentityChecked = NO;
     }
 }
 
-/*
- * This method is used to clear updates that are installed
- * under a different app version and hence don't apply anymore,
- * during a debug run configuration and when the bridge is
- * running the JS bundle from the dev server.
- */
 - (void)clearDebugUpdates
 {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -576,16 +545,8 @@ static BOOL binaryIdentityChecked = NO;
     });
 }
 
-/*
- * This method is used by the React Native bridge to allow
- * our plugin to expose constants to the JS-side. In our case
- * we're simply exporting enum values so that the JS and Native
- * sides of the plugin can be in sync.
- */
 - (NSDictionary *)constantsToExport
 {
-    // Export the values of the CodePushInstallMode and CodePushUpdateState
-    // enums so that the script-side can easily stay in sync
     return @{
              @"codePushInstallModeOnNextRestart":@(CodePushInstallModeOnNextRestart),
              @"codePushInstallModeImmediate": @(CodePushInstallModeImmediate),
@@ -598,8 +559,6 @@ static BOOL binaryIdentityChecked = NO;
             };
 };
 
-// The New Architecture spec calls getConstants; the bridge path uses
-// constantsToExport. Both return the same enum map.
 - (NSDictionary *)getConstants
 {
     return [self constantsToExport];
@@ -612,13 +571,10 @@ static BOOL binaryIdentityChecked = NO;
 
 - (void)dealloc
 {
-    // Ensure the global resume handler is cleared, so that
-    // this object isn't kept alive unnecessarily
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)dispatchDownloadProgressEvent {
-  // Notify the script-side about the progress
   [self sendEventWithName:DownloadProgressEvent
                      body:@{
                        @"totalBytes" : [NSNumber
@@ -628,10 +584,6 @@ static BOOL binaryIdentityChecked = NO;
                      }];
 }
 
-/*
- * This method ensures that the app was packaged with a JS bundle
- * file, and if not, it throws the appropriate exception.
- */
 + (void)ensureBinaryBundleExists
 {
     if (![self binaryBundleURL]) {
@@ -1203,7 +1155,6 @@ static BOOL binaryIdentityChecked = NO;
     return @[DownloadProgressEvent];
 }
 
-// Determine how long the app was in the background
 - (int)getDurationInBackground
 {
     int duration = 0;
@@ -1216,14 +1167,10 @@ static BOOL binaryIdentityChecked = NO;
 
 #pragma mark - Application lifecycle event handlers
 
-// These three handlers will only be registered when there is
-// a resume-based update still pending installation.
 - (void)applicationDidBecomeActive
 {
     if (_installMode == CodePushInstallModeOnNextSuspend) {
         int durationInBackground = [self getDurationInBackground];
-        // We shouldn't use loadBundle in this case, because _appSuspendTimer will call loadBundleOnTick.
-        // We should cancel timer for _appSuspendTimer because otherwise, we would call loadBundle two times.
         if (durationInBackground < _minimumBackgroundDuration) {
             [_appSuspendTimer invalidate];
             _appSuspendTimer = nil;
@@ -1243,8 +1190,6 @@ static BOOL binaryIdentityChecked = NO;
 
 - (void)applicationWillResignActive
 {
-    // Save the current time so that when the app is later
-    // resumed, we can detect how long it was in the background.
     _lastResignedDate = [NSDate date];
 
     if (_installMode == CodePushInstallModeOnNextSuspend && [[self class] isPendingUpdate:nil]) {
@@ -1262,9 +1207,6 @@ static BOOL binaryIdentityChecked = NO;
 
 #pragma mark - JavaScript-exported module methods (Public)
 
-/*
- * This is native-side of the RemotePackage.download method
- */
 RCT_EXPORT_METHOD(downloadUpdate:(NSDictionary*)updatePackage
                   notifyProgress:(BOOL)notifyProgress
                         resolve:(RCTPromiseResolveBlock)resolve
@@ -1371,19 +1313,12 @@ RCT_EXPORT_METHOD(downloadUpdate:(NSDictionary*)updatePackage
     }
 }
 
-/*
- * This is the native side of the CodePush.getConfiguration method. It isn't
- * currently exposed via the "react-native-code-push" module, and is used
- * internally only by the CodePush.checkForUpdate method in order to get the
- * app version, as well as the deployment key that was configured in the Info.plist file.
- */
 RCT_EXPORT_METHOD(getConfiguration:(RCTPromiseResolveBlock)resolve
                           reject:(RCTPromiseRejectBlock)reject)
 {
     NSDictionary *configuration = [[CodePushConfig current] configuration];
     NSError *error;
     if (isRunningBinaryVersion) {
-        // isRunningBinaryVersion will not get set to "YES" if running against the packager.
         NSString *binaryHash = [CodePushUpdateUtils getHashForBinaryContents:[CodePush binaryBundleURL] error:&error];
         if (error) {
             CPLog(@"Error obtaining hash for binary contents: %@", error);
@@ -1392,9 +1327,6 @@ RCT_EXPORT_METHOD(getConfiguration:(RCTPromiseResolveBlock)resolve
         }
 
         if (binaryHash == nil) {
-            // The hash was not generated either due to a previous unknown error or the fact that
-            // the React Native assets were not bundled in the binary (e.g. during dev/simulator)
-            // builds.
             resolve(configuration);
             return;
         }
@@ -1437,9 +1369,6 @@ RCT_EXPORT_METHOD(getUpdateMetadata:(double)updateState
     }
 }
 
-/*
- * This method is the native side of the LocalPackage.install method.
- */
 RCT_EXPORT_METHOD(installUpdate:(NSDictionary*)updatePackage
                     installMode:(double)installMode
       minimumBackgroundDuration:(double)minimumBackgroundDuration
@@ -1515,10 +1444,6 @@ RCT_EXPORT_METHOD(installUpdate:(NSDictionary*)updatePackage
     }
 }
 
-/*
- * This method isn't publicly exposed via the "react-native-code-push"
- * module, and is only used internally to populate the RemotePackage.failedInstall property.
- */
 RCT_EXPORT_METHOD(isFailedUpdate:(NSString *)packageHash
                          resolve:(RCTPromiseResolveBlock)resolve
                           reject:(RCTPromiseRejectBlock)reject)
@@ -1543,10 +1468,6 @@ RCT_EXPORT_METHOD(getLatestRollbackInfo:(RCTPromiseResolveBlock)resolve
     resolve(latestRollbackInfo);
 }
 
-/*
- * This method isn't publicly exposed via the "react-native-code-push"
- * module, and is only used internally to populate the LocalPackage.isFirstRun property.
- */
 RCT_EXPORT_METHOD(isFirstRun:(NSString *)packageHash
                      resolve:(RCTPromiseResolveBlock)resolve
                     reject:(RCTPromiseRejectBlock)reject)
@@ -1625,9 +1546,6 @@ RCT_EXPORT_METHOD(disallow:(RCTPromiseResolveBlock)resolve
     resolve(nil);
 }
 
-/*
- * This method is the native side of the CodePush.restartApp() method.
- */
 RCT_EXPORT_METHOD(restartApp:(BOOL)onlyIfUpdateIsPending
                      resolve:(RCTPromiseResolveBlock)resolve
                     reject:(RCTPromiseRejectBlock)reject)
@@ -1636,12 +1554,6 @@ RCT_EXPORT_METHOD(restartApp:(BOOL)onlyIfUpdateIsPending
     resolve(nil);
 }
 
-/*
- * This method clears CodePush's downloaded updates.
- * It is needed to switch to a different deployment if the current deployment is more recent.
- * Note: we don’t recommend to use this method in scenarios other than that (CodePush will call this method
- * automatically when needed in other cases) as it could lead to unpredictable behavior.
- */
 RCT_EXPORT_METHOD(clearUpdates) {
     CPLog(@"Clearing updates.");
     [CodePush clearUpdates];
@@ -1649,12 +1561,6 @@ RCT_EXPORT_METHOD(clearUpdates) {
 
 #pragma mark - JavaScript-exported module methods (Private)
 
-/*
- * This method is the native side of the CodePush.downloadAndReplaceCurrentBundle()
- * method, which replaces the current bundle with the one downloaded from
- * removeBundleUrl. It is only to be used during tests and no-ops if the test
- * configuration flag is not set.
- */
 RCT_EXPORT_METHOD(downloadAndReplaceCurrentBundle:(NSString *)remoteBundleUrl)
 {
     if ([CodePush isUsingTestConfiguration]) {
@@ -1662,10 +1568,6 @@ RCT_EXPORT_METHOD(downloadAndReplaceCurrentBundle:(NSString *)remoteBundleUrl)
     }
 }
 
-/*
- * This method is checks if a new status update exists (new version was installed,
- * or an update failed) and return its details (version label, status).
- */
 RCT_EXPORT_METHOD(getNewStatusReport:(RCTPromiseResolveBlock)resolve
                             reject:(RCTPromiseRejectBlock)reject)
 {
