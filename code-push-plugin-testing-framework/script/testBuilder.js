@@ -1,9 +1,6 @@
 "use strict";
 var ServerUtil = require("./serverUtil");
 var TestConfig = require("./testConfig");
-//////////////////////////////////////////////////////////////////////////////////////////
-// Use this class to create and structure the tests.
-// Usage is almost identical to Mocha, but with the addition of the optional "scenarioPath" in describe() and the required "isCoreTest" in it().
 var TestBuilder = (function () {
     function TestBuilder() {
     }
@@ -13,9 +10,6 @@ var TestBuilder = (function () {
     return TestBuilder;
 }());
 exports.TestBuilder = TestBuilder;
-//////////////////////////////////////////////////////////////////////////////////////////
-// Mocha mimicry
-/** Singleton class for TestBuilder.describe to use internally to define the context. */
 var TestContext = (function () {
     function TestContext() {
     }
@@ -33,6 +27,7 @@ function describeInternal(func, description, spec, scenarioPath) {
             ServerUtil.testMessageCallback = undefined;
             ServerUtil.updateCheckCallback = undefined;
             ServerUtil.testMessageResponse = undefined;
+            ServerUtil.reportStatusDeployCallback = undefined;
         });
         beforeEach(function () {
             return TestContext.targetPlatform.getEmulatorManager().prepareEmulatorForTest(TestConfig.TestNamespace)
@@ -46,9 +41,6 @@ function describeInternal(func, description, spec, scenarioPath) {
         spec();
     });
 }
-/**
- * Returns a hybrid type that mimics mocha's describe object.
- */
 function getDescribe() {
     var describer = function (description, spec, scenarioPath) {
         describeInternal(describe, description, spec, scenarioPath);
@@ -83,9 +75,6 @@ function itInternal(func, expectation, isCoreTest, assertion) {
     }
     return null;
 }
-/**
- * Returns a hybrid type that mimics mocha's it object.
- */
 function getIt() {
     var itr = function (expectation, isCoreTest, assertion) {
         itInternal(it, expectation, isCoreTest, assertion);
