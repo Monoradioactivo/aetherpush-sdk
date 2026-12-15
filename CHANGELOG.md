@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.7](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.6...v1.5.7) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ios:** report a rollback whose process ended before reporting it ([#141](https://github.com/Monoradioactivo/aetherpush-sdk/issues/141)) ([7139767](https://github.com/Monoradioactivo/aetherpush-sdk/commit/71397674457115aba5d4a9754a5fd432ac4a8a88))
+
 ## [1.5.6](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.5...v1.5.6) (2026-12-14)
 
 
