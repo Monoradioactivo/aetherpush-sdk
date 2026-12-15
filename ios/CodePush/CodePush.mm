@@ -55,6 +55,7 @@
     NSMutableArray *_restartQueue;
     NSString *_restartLoadsPendingHash;
     BOOL _updateStateInitialized;
+    BOOL _rollbackReloadStarted;
 }
 
 RCT_EXPORT_MODULE()
@@ -1071,6 +1072,7 @@ static BOOL binaryIdentityChecked = NO;
         _isFirstRunAfterUpdate = NO;
     }
     if (outcome != CodePushRollbackOutcomeCollapsed) {
+        _rollbackReloadStarted = YES;
         [self loadBundle];
     }
     return recorded;
@@ -1667,6 +1669,11 @@ RCT_EXPORT_METHOD(downloadAndReplaceCurrentBundle:(NSString *)remoteBundleUrl)
 RCT_EXPORT_METHOD(getNewStatusReport:(RCTPromiseResolveBlock)resolve
                             reject:(RCTPromiseRejectBlock)reject)
 {
+    if (_rollbackReloadStarted) {
+        resolve(nil);
+        return;
+    }
+
     if (needToReportRollback) {
         needToReportRollback = NO;
         NSDictionary *rolledBackPackage = [CodePush consumeRollbackReport];
@@ -1681,11 +1688,17 @@ RCT_EXPORT_METHOD(getNewStatusReport:(RCTPromiseResolveBlock)resolve
             resolve([CodePushTelemetryManager getUpdateReport:currentPackage]);
             return;
         }
-    } else if (isRunningBinaryVersion) {
-        NSString *appVersion = [[CodePushConfig current] appVersion];
-        resolve([CodePushTelemetryManager getBinaryUpdateReport:appVersion]);
-        return;
     } else {
+        NSDictionary *unsentRollbackReport = [CodePush consumeRollbackReportLeftUnsent];
+        if (unsentRollbackReport) {
+            resolve(unsentRollbackReport);
+            return;
+        }
+        if (isRunningBinaryVersion) {
+            NSString *appVersion = [[CodePushConfig current] appVersion];
+            resolve([CodePushTelemetryManager getBinaryUpdateReport:appVersion]);
+            return;
+        }
         NSDictionary *retryStatusReport = [CodePushTelemetryManager getRetryStatusReport];
         if (retryStatusReport) {
             resolve(retryStatusReport);
@@ -1694,6 +1707,15 @@ RCT_EXPORT_METHOD(getNewStatusReport:(RCTPromiseResolveBlock)resolve
     }
 
     resolve(nil);
+}
+
++ (NSDictionary *)consumeRollbackReportLeftUnsent
+{
+    if ([CodePushPackage updatesDisabledForProcess]) {
+        return nil;
+    }
+    NSDictionary *rolledBackPackage = [self consumeRollbackReport];
+    return rolledBackPackage ? [CodePushTelemetryManager getRollbackReport:rolledBackPackage] : nil;
 }
 
 RCT_EXPORT_METHOD(recordStatusReported:(NSDictionary *)statusReport)

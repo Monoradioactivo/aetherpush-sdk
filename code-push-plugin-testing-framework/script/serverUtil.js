@@ -32,6 +32,15 @@ function setupServer(targetPlatform) {
         console.log("Application downloading the package.");
         res.download(exports.updatePackagePath);
     });
+    app.post(["/v0.1/public/codepush/report_status/deploy", "/v1/public/aether/report_status/deploy"], function (req, res, next) {
+        if (!exports.reportStatusDeployCallback) {
+            next();
+            return;
+        }
+        console.log("Application reported a deployment status: " + JSON.stringify(req.body));
+        exports.reportStatusDeployCallback(req.body);
+        res.sendStatus(200);
+    });
     app.post("/reportTestMessage", function (req, res) {
         console.log("Application reported a test message.");
         console.log("Body: " + JSON.stringify(req.body));

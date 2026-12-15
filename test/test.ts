@@ -450,6 +450,7 @@ const ScenarioInstall = "scenarioInstall.js";
 const ScenarioInstallOnResumeWithRevert = "scenarioInstallOnResumeWithRevert.js";
 const ScenarioInstallOnSuspendWithRevert = "scenarioInstallOnSuspendWithRevert.js";
 const ScenarioInstallOnRestartWithRevert = "scenarioInstallOnRestartWithRevert.js";
+const ScenarioNotifyReadyThenInstallUnlessFailed = "scenarioNotifyReadyThenInstallUnlessFailed.js";
 const ScenarioInstallOnRestartThenNotify = "scenarioInstallOnRestartThenNotify.js";
 const ScenarioInstallOnRestartThenReload = "scenarioInstallOnRestartThenReload.js";
 const ScenarioInstallOnRestartThenFixedUrlReload = "scenarioInstallOnRestartThenFixedUrlReload.js";
@@ -476,17 +477,23 @@ const UpdateSync = "updateSync.js";
 const UpdateSync2x = "updateSync2x.js";
 const UpdateNotifyApplicationReadyConditional = "updateNARConditional.js";
 const UpdateThrowsBeforeImport = "updateThrowsBeforeImport.js";
+const UpdateFixedUrlReloadBeforeReady = "updateFixedUrlReloadBeforeReady.js";
 
 const StandaloneEntryScenarios = [UpdateThrowsBeforeImport];
 
-function expectRollbackOnLaunchAfterUpdateCrashed(targetPlatform: Platform.IPlatform): Q.Promise<void> {
+function endAppAfterUpdateCrashed(targetPlatform: Platform.IPlatform): Q.Promise<void> {
     const emulatorManager = targetPlatform.getEmulatorManager();
     return Q.delay(5000)
         .then<void>(() => targetPlatform instanceof RNIOS
             ? emulatorManager.endRunningApplication(TestConfig.TestNamespace)
                 .then<void>(() => { throw new Error("The update's process was still running after it threw."); }, () => null)
             : emulatorManager.endRunningApplication(TestConfig.TestNamespace))
-        .then<void>(() => Q.delay(1000))
+        .then<void>(() => Q.delay(1000));
+}
+
+function expectRollbackOnLaunchAfterUpdateCrashed(targetPlatform: Platform.IPlatform): Q.Promise<void> {
+    const emulatorManager = targetPlatform.getEmulatorManager();
+    return endAppAfterUpdateCrashed(targetPlatform)
         .then<void>(() => {
             emulatorManager.launchInstalledApplication(TestConfig.TestNamespace);
             return ServerUtil.expectTestMessages([ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
@@ -1183,6 +1190,8 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
             }, ScenarioInstallOnRestartThenReload);
 
         const FixedBundleURLHandedOut = "FIXED_BUNDLE_URL_HANDED_OUT";
+        const StatusReport = "STATUS_REPORT";
+        const DeploymentFailed = "DeploymentFailed";
         const FirstRunFalse = "FIRST_RUN_FALSE";
         const RestartRefused = "RESTART_REFUSED";
 
@@ -1348,6 +1357,78 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                             .done(() => { done(); }, (e) => { done(e); });
                     });
             }, ScenarioInstallOnRestartWithRevert);
+
+        TestBuilder.describe("localPackage installOnNextRestart fixedBundleURLReload inUpdate",
+            () => {
+                if (!(targetPlatform instanceof RNIOS)) return;
+
+                const rollbackReloadCrashes = !TestConfig.isOldArchitecture;
+                const waitMilliseconds = 120000;
+                const expectMessagesWithoutHandOuts = (expectedMessages: (string | ServerUtil.AppMessage)[]): Q.Promise<void> => {
+                    const expectation = ServerUtil.expectTestMessages(expectedMessages);
+                    const checkMessage = ServerUtil.testMessageCallback;
+                    ServerUtil.testMessageCallback = (requestBody: any) => {
+                        if (requestBody.message !== FixedBundleURLHandedOut) checkMessage(requestBody);
+                    };
+                    return expectation;
+                };
+                const expectMessagesSoon = (expectedMessages: (string | ServerUtil.AppMessage)[]): Q.Promise<void> =>
+                    expectMessagesWithoutHandOuts(expectedMessages)
+                        .timeout(waitMilliseconds, "No expected message within " + waitMilliseconds + " ms: " + JSON.stringify(expectedMessages));
+                const binaryReported = new ServerUtil.AppMessage(StatusReport, [null, null, "1.0.0"]);
+                const rollbackReported = new ServerUtil.AppMessage(StatusReport, [DeploymentFailed, "mock-update", null]);
+                const nothingReported = new ServerUtil.AppMessage(StatusReport, [null, null, null]);
+
+                TestBuilder.it("localPackage.installOnNextRestart.fixedBundleURLReload.inUpdate.reportsRollback", false,
+                    (done: Mocha.Done) => {
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+                        const failureReports: { status?: string; label?: string }[] = [];
+                        const failureReported = Q.defer<void>();
+                        ServerUtil.reportStatusDeployCallback = (requestBody: any): void => {
+                            if (requestBody.status !== DeploymentFailed) return;
+                            failureReports.push(requestBody);
+                            failureReported.resolve(undefined);
+                        };
+                        const launchExpecting = (expectedReport: ServerUtil.AppMessage): Q.Promise<void> => {
+                            targetPlatform.getEmulatorManager().launchInstalledApplication(TestConfig.TestNamespace);
+                            return expectMessagesSoon([expectedReport, ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
+                        };
+                        const endApp = (): Q.Promise<void> => Q.delay(3000)
+                            .then<void>(() => targetPlatform.getEmulatorManager().endRunningApplication(TestConfig.TestNamespace))
+                            .then<void>(() => Q.delay(1000));
+                        const expectFailureReports = (): void => {
+                            assert.strictEqual(failureReports.length, 1, "failure reports: " + JSON.stringify(failureReports));
+                            assert.strictEqual(failureReports[0].label, "mock-update");
+                        };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateFixedUrlReloadBeforeReady, "Update 1 (reloads before notifyAppReady)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return expectMessagesWithoutHandOuts([
+                                    binaryReported,
+                                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                                    ServerUtil.TestMessage.UPDATE_INSTALLED]);
+                            })
+                            .then<void>(() => {
+                                targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return expectMessagesSoon(rollbackReloadCrashes
+                                    ? [ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]
+                                    : [ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE, rollbackReported, ServerUtil.TestMessage.UPDATE_FAILED_PREVIOUSLY]);
+                            })
+                            .then<void>(() => rollbackReloadCrashes
+                                ? endAppAfterUpdateCrashed(targetPlatform).then<void>(() => launchExpecting(rollbackReported))
+                                : null)
+                            .then<void>(() => failureReported.promise.timeout(waitMilliseconds, "No failure report within " + waitMilliseconds + " ms"))
+                            .then<void>(endApp)
+                            .then<void>(() => expectFailureReports())
+                            .then<void>(() => launchExpecting(nothingReported))
+                            .then<void>(endApp)
+                            .then<void>(() => expectFailureReports())
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+            }, ScenarioNotifyReadyThenInstallUnlessFailed);
 
         TestBuilder.describe("#codePush.allowRestart queuedRestartApp",
             () => {

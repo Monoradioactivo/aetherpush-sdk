@@ -33,6 +33,7 @@ function describeInternal(func, description, spec, scenarioPath) {
             ServerUtil.testMessageCallback = undefined;
             ServerUtil.updateCheckCallback = undefined;
             ServerUtil.testMessageResponse = undefined;
+            ServerUtil.reportStatusDeployCallback = undefined;
         });
         beforeEach(function () {
             return TestContext.targetPlatform.getEmulatorManager().prepareEmulatorForTest(TestConfig.TestNamespace)

@@ -280,6 +280,7 @@ declare module 'code-push-plugin-testing-framework/script/serverUtil' {
 	export var testMessageCallback: (requestBody: any) => void;
 	/** Called after the next update check request */
 	export var updateCheckCallback: (requestBody: any) => void;
+	export var reportStatusDeployCallback: (requestBody: any) => void;
 	/** Location of the update package given in the update check response */
 	export var updatePackagePath: string;
 	/**
