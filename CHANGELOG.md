@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.9](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.8...v1.5.9) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** update dependency plist to v5 ([#139](https://github.com/Monoradioactivo/aetherpush-sdk/issues/139)) ([2c76ca3](https://github.com/Monoradioactivo/aetherpush-sdk/commit/2c76ca3dcb99563cc91f41935d0397fdabeb4760))
+
 ## [1.5.8](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.7...v1.5.8) (2026-12-16)
 
 
