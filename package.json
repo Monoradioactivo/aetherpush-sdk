@@ -41,7 +41,7 @@
     "glob": "^14.0.0",
     "hoist-non-react-statics": "^3.3.2",
     "inquirer": "^8.1.5",
-    "plist": "^3.0.4",
+    "plist": "^5.0.0",
     "semver": "^7.3.5",
     "xcode": "3.0.1"
   },
