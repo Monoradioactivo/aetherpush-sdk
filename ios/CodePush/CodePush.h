@@ -217,6 +217,8 @@ typedef NS_ENUM(NSInteger, CodePushRollbackOutcome) {
 
 + (NSDictionary *)getBinaryUpdateReport:(NSString *)appVersion;
 + (NSDictionary *)getRetryStatusReport;
++ (NSDictionary *)getRetryRollbackReport;
++ (void)clearRetryStatusReport;
 + (NSDictionary *)getRollbackReport:(NSDictionary *)lastFailedPackage;
 + (NSDictionary *)getUpdateReport:(NSDictionary *)currentPackage;
 + (void)recordStatusReported:(NSDictionary *)statusReport;

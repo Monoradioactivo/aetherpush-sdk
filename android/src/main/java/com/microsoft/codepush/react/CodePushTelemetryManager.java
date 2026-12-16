@@ -10,6 +10,8 @@ import com.facebook.react.bridge.WritableMap;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.concurrent.locks.ReentrantLock;
+
 public class CodePushTelemetryManager {
     private SharedPreferences mSettings;
     private final String APP_VERSION_KEY = "appVersion";
@@ -21,7 +23,6 @@ public class CodePushTelemetryManager {
     private final String PACKAGE_KEY = "package";
     private final String PREVIOUS_DEPLOYMENT_KEY_KEY = "previousDeploymentKey";
     private final String PREVIOUS_LABEL_OR_APP_VERSION_KEY = "previousLabelOrAppVersion";
-    private final String RETRY_DEPLOYMENT_REPORT_KEY = "CODE_PUSH_RETRY_DEPLOYMENT_REPORT";
     private final String STATUS_KEY = "status";
 
     public CodePushTelemetryManager(Context applicationContext) {
@@ -32,11 +33,11 @@ public class CodePushTelemetryManager {
         String previousStatusReportIdentifier = this.getPreviousStatusReportIdentifier();
         WritableMap reportMap = null;
         if (previousStatusReportIdentifier == null) {
-            this.clearRetryStatusReport();
+            this.clearRetryStatusReportUnlessRollback();
             reportMap = Arguments.createMap();
             reportMap.putString(APP_VERSION_KEY, appVersion);
         } else if (!previousStatusReportIdentifier.equals(appVersion)) {
-            this.clearRetryStatusReport();
+            this.clearRetryStatusReportUnlessRollback();
             reportMap = Arguments.createMap();
             if (this.isStatusReportIdentifierCodePushLabel(previousStatusReportIdentifier)) {
                 String previousDeploymentKey = this.getDeploymentKeyFromStatusReportIdentifier(previousStatusReportIdentifier);
@@ -55,7 +56,7 @@ public class CodePushTelemetryManager {
     }
 
     public WritableMap getRetryStatusReport() {
-        String retryStatusReportString = CodePushUtils.getPreferenceString(mSettings, RETRY_DEPLOYMENT_REPORT_KEY);
+        String retryStatusReportString = CodePushUtils.getPreferenceString(mSettings, CodePushConstants.RETRY_DEPLOYMENT_REPORT_KEY);
         if (retryStatusReportString != null) {
             clearRetryStatusReport();
             try {
@@ -67,6 +68,21 @@ public class CodePushTelemetryManager {
         }
 
         return null;
+    }
+
+    public WritableMap getRetryRollbackReport() {
+        ReentrantLock lock = CodePushProcessState.LOCK;
+        lock.lock();
+        try {
+            JSONObject retryRollbackReport = storedRetryRollbackReport();
+            if (retryRollbackReport == null) {
+                return null;
+            }
+            clearRetryStatusReport();
+            return CodePushUtils.convertJsonObjectToWritable(retryRollbackReport);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public WritableMap getRollbackReport(WritableMap lastFailedPackage) {
@@ -82,12 +98,12 @@ public class CodePushTelemetryManager {
         WritableMap reportMap = null;
         if (currentPackageIdentifier != null) {
             if (previousStatusReportIdentifier == null) {
-                this.clearRetryStatusReport();
+                this.clearRetryStatusReportUnlessRollback();
                 reportMap = Arguments.createMap();
                 reportMap.putMap(PACKAGE_KEY, currentPackage);
                 reportMap.putString(STATUS_KEY, DEPLOYMENT_SUCCEEDED_STATUS);
             } else if (!previousStatusReportIdentifier.equals(currentPackageIdentifier)) {
-                this.clearRetryStatusReport();
+                this.clearRetryStatusReportUnlessRollback();
                 reportMap = Arguments.createMap();
                 if (this.isStatusReportIdentifierCodePushLabel(previousStatusReportIdentifier)) {
                     String previousDeploymentKey = this.getDeploymentKeyFromStatusReportIdentifier(previousStatusReportIdentifier);
@@ -124,11 +140,33 @@ public class CodePushTelemetryManager {
 
     public void saveStatusReportForRetry(ReadableMap statusReport) {
         JSONObject statusReportJSON = CodePushUtils.convertReadableToJsonObject(statusReport);
-        mSettings.edit().putString(RETRY_DEPLOYMENT_REPORT_KEY, statusReportJSON.toString()).commit();
+        mSettings.edit().putString(CodePushConstants.RETRY_DEPLOYMENT_REPORT_KEY, statusReportJSON.toString()).commit();
     }
 
     private void clearRetryStatusReport() {
-        mSettings.edit().remove(RETRY_DEPLOYMENT_REPORT_KEY).commit();
+        mSettings.edit().remove(CodePushConstants.RETRY_DEPLOYMENT_REPORT_KEY).commit();
+    }
+
+    private void clearRetryStatusReportUnlessRollback() {
+        if (storedRetryRollbackReport() == null) {
+            clearRetryStatusReport();
+        }
+    }
+
+    private JSONObject storedRetryRollbackReport() {
+        String retryStatusReportString = CodePushUtils.getPreferenceString(mSettings, CodePushConstants.RETRY_DEPLOYMENT_REPORT_KEY);
+        if (retryStatusReportString == null) {
+            return null;
+        }
+
+        try {
+            JSONObject retryStatusReport = new JSONObject(retryStatusReportString);
+            boolean isRollbackReport = DEPLOYMENT_FAILED_STATUS.equals(retryStatusReport.optString(STATUS_KEY, null))
+                    && retryStatusReport.optJSONObject(PACKAGE_KEY) != null;
+            return isRollbackReport ? retryStatusReport : null;
+        } catch (JSONException e) {
+            return null;
+        }
     }
 
     private String getDeploymentKeyFromStatusReportIdentifier(String statusReportIdentifier) {

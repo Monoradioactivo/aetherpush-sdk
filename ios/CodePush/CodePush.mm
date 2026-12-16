@@ -457,6 +457,7 @@ static BOOL binaryIdentityChecked = NO;
         [preferences removeObjectForKey:key];
     }
     [preferences synchronize];
+    [CodePushTelemetryManager clearRetryStatusReport];
     return removedCodePushFolder;
 }
 
@@ -1594,6 +1595,11 @@ RCT_EXPORT_METHOD(getNewStatusReport:(RCTPromiseResolveBlock)resolve
         NSDictionary *unsentRollbackReport = [CodePush consumeRollbackReportLeftUnsent];
         if (unsentRollbackReport) {
             resolve(unsentRollbackReport);
+            return;
+        }
+        NSDictionary *retryRollbackReport = [CodePushPackage updatesDisabledForProcess] ? nil : [CodePushTelemetryManager getRetryRollbackReport];
+        if (retryRollbackReport) {
+            resolve(retryRollbackReport);
             return;
         }
         if (isRunningBinaryVersion) {

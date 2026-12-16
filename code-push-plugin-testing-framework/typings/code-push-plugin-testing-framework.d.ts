@@ -95,7 +95,7 @@ declare module 'code-push-plugin-testing-framework/script/serverUtil' {
 	export var testMessageResponse: any;
 	export var testMessageCallback: (requestBody: any) => void;
 	export var updateCheckCallback: (requestBody: any) => void;
-	export var reportStatusDeployCallback: (requestBody: any) => void;
+	export var reportStatusDeployCallback: (requestBody: any) => number | void;
 	export var updatePackagePath: string;
 	export function setupServer(targetPlatform: platform.IPlatform): void;
 	export function cleanupServer(): void;

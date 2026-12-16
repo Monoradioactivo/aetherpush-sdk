@@ -727,6 +727,11 @@ public class CodePushNativeModuleImpl {
                             }
                         }
                     } else if (mCodePush.isRunningBinaryVersion()) {
+                        WritableMap retryRollbackReport = CodePushProcessState.isUpdateStorageUnavailable() ? null : mTelemetryManager.getRetryRollbackReport();
+                        if (retryRollbackReport != null) {
+                            promise.resolve(retryRollbackReport);
+                            return null;
+                        }
                         WritableMap newAppVersionStatusReport = mTelemetryManager.getBinaryUpdateReport(mCodePush.getAppVersion());
                         if (newAppVersionStatusReport != null) {
                             promise.resolve(newAppVersionStatusReport);

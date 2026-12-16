@@ -35,6 +35,7 @@ public class CodePushConstants {
     public static final String LATEST_ROLLBACK_COUNT_KEY = "count";
     public static final String CLIENT_UNIQUE_ID_KEY = "clientUniqueId";
     public static final String ROLLBACK_REPORT_KEY = "CODE_PUSH_ROLLBACK_REPORT";
+    public static final String RETRY_DEPLOYMENT_REPORT_KEY = "CODE_PUSH_RETRY_DEPLOYMENT_REPORT";
     public static final String BINARY_IDENTITY_KEY = "CODE_PUSH_BINARY_IDENTITY";
     public static final String STAGING_FOLDER_NAME = "staging";
     public static final String STAGED_DOWNLOAD_FILE_NAME = "download";

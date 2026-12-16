@@ -158,6 +158,7 @@ async function tryReportStatus(statusReport, retryOnAppResume) {
   const config = await getConfiguration();
   const previousLabelOrAppVersion = statusReport.previousLabelOrAppVersion;
   const previousDeploymentKey = statusReport.previousDeploymentKey || config.deploymentKey;
+  let latestRollbackInfoRecorded = statusReport.latestRollbackInfoRecorded === true;
   try {
     if (statusReport.appVersion) {
       log(`Reporting binary update (${statusReport.appVersion})`);
@@ -172,13 +173,16 @@ async function tryReportStatus(statusReport, retryOnAppResume) {
       const label = statusReport.package.label;
       if (statusReport.status === "DeploymentSucceeded") {
         log(`Reporting CodePush update success (${label})`);
+        config.deploymentKey = statusReport.package.deploymentKey;
       } else {
         log(`Reporting CodePush update rollback (${label})`);
-        await NativeCodePush.setLatestRollbackInfo(statusReport.package.packageHash);
+        if (!latestRollbackInfoRecorded) {
+          await NativeCodePush.setLatestRollbackInfo(statusReport.package.packageHash);
+          latestRollbackInfoRecorded = true;
+        }
       }
 
-      config.deploymentKey = statusReport.package.deploymentKey;
-      const sdk = getPromisifiedSdk(requestFetchAdapter, config);
+      const sdk = getPromisifiedSdk(requestFetchAdapter, { ...config, deploymentKey: statusReport.package.deploymentKey });
       await sdk.reportStatusDeploy(statusReport.package, statusReport.status, previousLabelOrAppVersion, previousDeploymentKey);
     }
 
@@ -186,7 +190,7 @@ async function tryReportStatus(statusReport, retryOnAppResume) {
     retryOnAppResume && retryOnAppResume.remove();
   } catch (e) {
     log(`Report status failed: ${JSON.stringify(statusReport)}`);
-    NativeCodePush.saveStatusReportForRetry(statusReport);
+    NativeCodePush.saveStatusReportForRetry(latestRollbackInfoRecorded ? { ...statusReport, latestRollbackInfoRecorded } : statusReport);
     if (!retryOnAppResume) {
       const resumeListener = AppState.addEventListener("change", async (newState) => {
         if (newState !== "active") return;

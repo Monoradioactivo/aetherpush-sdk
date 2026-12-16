@@ -183,6 +183,7 @@ public class SettingsManager {
                 .remove(CodePushConstants.FAILED_UPDATES_KEY)
                 .remove(CodePushConstants.ROLLBACK_REPORT_KEY)
                 .remove(CodePushConstants.LATEST_ROLLBACK_INFO_KEY)
+                .remove(CodePushConstants.RETRY_DEPLOYMENT_REPORT_KEY)
                 .commit();
     }
 
