@@ -32,8 +32,9 @@ function setupServer(targetPlatform) {
             return;
         }
         console.log("Application reported a deployment status: " + JSON.stringify(req.body));
-        exports.reportStatusDeployCallback(req.body);
-        res.sendStatus(200);
+        var responseStatus = exports.reportStatusDeployCallback(req.body) || 200;
+        console.log("Answering the deployment status report with " + responseStatus);
+        res.sendStatus(responseStatus);
     });
     app.post("/reportTestMessage", function (req, res) {
         console.log("Application reported a test message.");

@@ -18,21 +18,20 @@ static NSString *const StatusKey = @"status";
 {
     NSString *previousStatusReportIdentifier = [self getPreviousStatusReportIdentifier];
     if (previousStatusReportIdentifier == nil) {
-        [self clearRetryStatusReport];
+        [self clearRetryStatusReportUnlessRollback];
         return @{ AppVersionKey: appVersion };
     } else if (![previousStatusReportIdentifier isEqualToString:appVersion]) {
         if ([self isStatusReportIdentifierCodePushLabel:previousStatusReportIdentifier]) {
             NSString *previousDeploymentKey = [self getDeploymentKeyFromStatusReportIdentifier:previousStatusReportIdentifier];
             NSString *previousLabel = [self getVersionLabelFromStatusReportIdentifier:previousStatusReportIdentifier];
-            [self clearRetryStatusReport];
+            [self clearRetryStatusReportUnlessRollback];
             return @{
                       AppVersionKey: appVersion,
                       PreviousDeploymentKeyKey: previousDeploymentKey,
                       PreviousLabelOrAppVersionKey: previousLabel
                     };
         } else {
-            [self clearRetryStatusReport];
-            // Previous status report was with a binary app version.
+            [self clearRetryStatusReportUnlessRollback];
             return @{
                       AppVersionKey: appVersion,
                       PreviousLabelOrAppVersionKey: previousStatusReportIdentifier
@@ -53,6 +52,15 @@ static NSString *const StatusKey = @"status";
     return [retryStatusReport isKindOfClass:[NSDictionary class]] ? retryStatusReport : nil;
 }
 
++ (NSDictionary *)getRetryRollbackReport
+{
+    NSDictionary *retryRollbackReport = [self storedRetryRollbackReport];
+    if (retryRollbackReport) {
+        [self clearRetryStatusReport];
+    }
+    return retryRollbackReport;
+}
+
 + (NSDictionary *)getRollbackReport:(NSDictionary *)lastFailedPackage
 {
     return @{
@@ -67,13 +75,13 @@ static NSString *const StatusKey = @"status";
     NSString *previousStatusReportIdentifier = [self getPreviousStatusReportIdentifier];
     if (currentPackageIdentifier) {
         if (previousStatusReportIdentifier == nil) {
-            [self clearRetryStatusReport];
+            [self clearRetryStatusReportUnlessRollback];
             return @{
                       PackageKey: currentPackage,
                       StatusKey: DeploymentSucceeded
                     };
         } else if (![previousStatusReportIdentifier isEqualToString:currentPackageIdentifier]) {
-            [self clearRetryStatusReport];
+            [self clearRetryStatusReportUnlessRollback];
             if ([self isStatusReportIdentifierCodePushLabel:previousStatusReportIdentifier]) {
                 NSString *previousDeploymentKey = [self getDeploymentKeyFromStatusReportIdentifier:previousStatusReportIdentifier];
                 NSString *previousLabel = [self getVersionLabelFromStatusReportIdentifier:previousStatusReportIdentifier];
@@ -84,7 +92,6 @@ static NSString *const StatusKey = @"status";
                           PreviousLabelOrAppVersionKey: previousLabel
                         };
             } else {
-                // Previous status report was with a binary app version.
                 return @{
                           PackageKey: currentPackage,
                           StatusKey: DeploymentSucceeded,
@@ -99,7 +106,6 @@ static NSString *const StatusKey = @"status";
 
 + (void)recordStatusReported:(NSDictionary *)statusReport
 {
-    // We don't need to record rollback reports, so exit early if that's what was specified.
     if ([DeploymentFailed isEqualToString:statusReport[StatusKey]]) {
         return;
     }
@@ -128,6 +134,24 @@ static NSString *const StatusKey = @"status";
     [preferences synchronize];
 }
 
++ (void)clearRetryStatusReportUnlessRollback
+{
+    if (![self storedRetryRollbackReport]) {
+        [self clearRetryStatusReport];
+    }
+}
+
++ (NSDictionary *)storedRetryRollbackReport
+{
+    id retryStatusReport = [[NSUserDefaults standardUserDefaults] objectForKey:RetryDeploymentReportKey];
+    if (![retryStatusReport isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    BOOL isRollbackReport = [DeploymentFailed isEqual:retryStatusReport[StatusKey]]
+        && [retryStatusReport[PackageKey] isKindOfClass:[NSDictionary class]];
+    return isRollbackReport ? retryStatusReport : nil;
+}
+
 + (NSString *)getDeploymentKeyFromStatusReportIdentifier:(NSString *)statusReportIdentifier
 {
     return [[statusReportIdentifier componentsSeparatedByString:@":"] firstObject];
@@ -135,8 +159,6 @@ static NSString *const StatusKey = @"status";
 
 + (NSString *)getPackageStatusReportIdentifier:(NSDictionary *)package
 {
-    // Because deploymentKeys can be dynamically switched, we use a
-    // combination of the deploymentKey and label as the packageIdentifier.
     NSString *deploymentKey = [package objectForKey:DeploymentKeyKey];
     NSString *label = [package objectForKey:LabelKey];
     if (deploymentKey && label) {

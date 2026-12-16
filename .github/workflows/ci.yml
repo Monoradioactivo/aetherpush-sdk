@@ -72,7 +72,7 @@ jobs:
         run: node --test test/mldsa/vectors.test.mjs test/mldsa/vendored-tree.test.mjs test/mldsa/jvm.test.mjs test/mldsa/android-verifier.test.mjs
 
       - name: SDK JavaScript unit tests
-        run: node --test test/js/package-mixins.test.mjs
+        run: node --test test/js/package-mixins.test.mjs test/js/report-status.test.mjs
 
       - name: Android bundle loader tests
         run: node --test test/android-reload/bundle-loader-field.test.mjs
