@@ -3,7 +3,7 @@
 #elif __has_include("RCTEventEmitter.h")
 #import "RCTEventEmitter.h"
 #else
-#import "React/RCTEventEmitter.h"   // Required when used as a Pod in a Swift project
+#import "React/RCTEventEmitter.h"
 #endif
 
 #import <Foundation/Foundation.h>
@@ -11,17 +11,6 @@
 @interface CodePush : RCTEventEmitter
 
 + (NSURL *)binaryBundleURL;
-/*
- * This method is used to retrieve the URL for the most recent
- * version of the JavaScript bundle. This could be either the
- * bundle that was packaged with the app binary, or the bundle
- * that was downloaded as part of a CodePush update. The value returned
- * should be used to "bootstrap" the React Native bridge.
- *
- * This method assumes that your JS bundle is named "main.jsbundle"
- * and therefore, if it isn't, you should use either the bundleURLForResource:
- * or bundleURLForResource:withExtension: methods to override that behavior.
- */
 + (NSURL *)bundleURL;
 
 + (NSURL *)bundleURLForResource:(NSString *)resourceName;
@@ -42,53 +31,19 @@
 
 + (NSString *)bundleAssetsPath;
 
-/*
- * This method allows the version of the app's binary interface
- * to be specified, which would otherwise default to the
- * binary version of the app.
- */
 + (void)overrideAppVersion:(NSString *)appVersion;
 
-/*
- * This method allows dynamically setting the app's
- * deployment key, in addition to setting it via
- * the Info.plist file's CodePushDeploymentKey setting.
- */
 + (void)setDeploymentKey:(NSString *)deploymentKey;
 
-/*
- * This method checks to see whether a specific package hash
- * has previously failed installation.
- */
 + (BOOL)isFailedHash:(NSString*)packageHash;
 
 
-/*
- * This method is used to get information about the latest rollback.
- * This information will be used to decide whether the application
- * should ignore the update or not.
- */
 + (NSDictionary*)getRollbackInfo;
-/*
- * This method is used to save information about the latest rollback.
- * This information will be used to decide whether the application
- * should ignore the update or not.
- */
 + (void)setLatestRollbackInfo:(NSString*)packageHash;
-/*
- * This method is used to get the count of rollback for the package
- * using the latest rollback information.
- */
 + (int)getRollbackCountForPackage:(NSString*) packageHash fromLatestRollbackInfo:(NSMutableDictionary*) latestRollbackInfo;
 
-/*
- * This method checks to see whether a specific package hash
- * represents a downloaded and installed update, that hasn't
- * been applied yet via an app restart.
- */
 + (BOOL)isPendingUpdate:(NSString*)packageHash;
 
-// The below methods are only used during tests.
 + (BOOL)isUsingTestConfiguration;
 + (void)setUsingTestConfiguration:(BOOL)shouldUseTestConfiguration;
 + (void)clearUpdates;
@@ -207,7 +162,6 @@ typedef NS_ENUM(NSInteger, CodePushRollbackOutcome) {
 
 + (CodePushRollbackOutcome)rollbackPackageReturningObsoleteHash:(NSString **)obsoletePackageHash;
 
-// The below methods are only used during tests.
 + (void)clearUpdates;
 + (void)downloadAndReplaceCurrentBundle:(NSString *)remoteBundleUrl;
 
@@ -264,8 +218,6 @@ typedef NS_ENUM(NSInteger, CodePushRollbackOutcome) {
 
 @end
 
-// C linkage so CodePush.mm (Objective-C++) resolves the symbol defined in the
-// plain-C CodePushUtils.m instead of a mangled C++ name.
 #ifdef __cplusplus
 extern "C" {
 #endif

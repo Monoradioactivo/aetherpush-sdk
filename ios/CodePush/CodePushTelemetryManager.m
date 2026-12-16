@@ -32,7 +32,6 @@ static NSString *const StatusKey = @"status";
                     };
         } else {
             [self clearRetryStatusReportUnlessRollback];
-            // Previous status report was with a binary app version.
             return @{
                       AppVersionKey: appVersion,
                       PreviousLabelOrAppVersionKey: previousStatusReportIdentifier
@@ -93,7 +92,6 @@ static NSString *const StatusKey = @"status";
                           PreviousLabelOrAppVersionKey: previousLabel
                         };
             } else {
-                // Previous status report was with a binary app version.
                 return @{
                           PackageKey: currentPackage,
                           StatusKey: DeploymentSucceeded,
@@ -108,7 +106,6 @@ static NSString *const StatusKey = @"status";
 
 + (void)recordStatusReported:(NSDictionary *)statusReport
 {
-    // We don't need to record rollback reports, so exit early if that's what was specified.
     if ([DeploymentFailed isEqualToString:statusReport[StatusKey]]) {
         return;
     }
@@ -162,8 +159,6 @@ static NSString *const StatusKey = @"status";
 
 + (NSString *)getPackageStatusReportIdentifier:(NSDictionary *)package
 {
-    // Because deploymentKeys can be dynamically switched, we use a
-    // combination of the deploymentKey and label as the packageIdentifier.
     NSString *deploymentKey = [package objectForKey:DeploymentKeyKey];
     NSString *label = [package objectForKey:LabelKey];
     if (deploymentKey && label) {
