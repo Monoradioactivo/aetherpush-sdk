@@ -30,7 +30,7 @@ The SDK builds a small native library, the ML-DSA-65 signature verifier, so the 
 
     class MainApplication : Application(), ReactApplication {
        override val reactNativeHost: ReactNativeHost =
-           object : DefaultReactNativeHost(this) {
+           object : DefaultReactNativeHost(this@MainApplication) {
                override fun getPackages(): List<ReactPackage> = PackageList(this).packages.apply {
                  // Packages that cannot be autolinked yet can be added manually here, for example:
                  // add(MyReactNativePackage())
@@ -45,6 +45,30 @@ The SDK builds a small native library, the ML-DSA-65 signature verifier, so the 
         };
     }
     ```
+
+   Apps created from the React Native 0.87 template or later have no `ReactNativeHost` in `MainApplication.kt`. Pass the bundle file to `getDefaultReactHost` instead:
+
+    ```kotlin
+    import com.microsoft.codepush.react.CodePush
+
+    class MainApplication : Application(), ReactApplication {
+
+      override val reactHost: ReactHost by lazy {
+        getDefaultReactHost(
+          context = applicationContext,
+          packageList = PackageList(this).packages,
+          jsBundleFilePath = CodePush.getJSBundleFile(),
+        )
+      }
+
+      override fun onCreate() {
+        super.onCreate()
+        loadReactNative(this)
+      }
+    }
+    ```
+
+   Keep `packageList` before `jsBundleFilePath`: building the package list creates the CodePush module that `getJSBundleFile()` reads.
 
 
 3. Add the Deployment key to `strings.xml`:

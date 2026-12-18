@@ -1,0 +1,30 @@
+name: React Native release watch
+
+on:
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-native-release-watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    name: React Native release watch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Compare npm's latest React Native with the newest sample
+        run: node .github/scripts/check-react-native-release.mjs

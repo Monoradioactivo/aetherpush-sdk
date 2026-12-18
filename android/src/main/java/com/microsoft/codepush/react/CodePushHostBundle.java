@@ -81,7 +81,6 @@ final class CodePushHostBundle {
             path = fileName;
         }
 
-        @Override
         public void loadSplitBundleFromFile(String fileName, String sourceURL) {
         }
 

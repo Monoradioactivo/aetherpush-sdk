@@ -532,7 +532,7 @@ static BOOL binaryIdentityChecked = NO;
 - (void)clearDebugUpdates
 {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([super.bridge.bundleURL.scheme hasPrefix:@"http"]) {
+        if ([self.bundleManager.bundleURL.scheme hasPrefix:@"http"]) {
             NSError *error;
             NSString *binaryAppVersion = [[CodePushConfig current] appVersion];
             NSDictionary *currentPackageMetadata = [CodePushPackage getCurrentPackage:&error];
@@ -994,8 +994,9 @@ static BOOL binaryIdentityChecked = NO;
 - (void)loadBundle
 {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([CodePush isUsingTestConfiguration] || ![super.bridge.bundleURL.scheme hasPrefix:@"http"]) {
-            [super.bridge setValue:[CodePush bundleURLForReload] forKey:@"bundleURL"];
+        RCTBundleManager *bundleManager = self.bundleManager;
+        if ([CodePush isUsingTestConfiguration] || ![bundleManager.bundleURL.scheme hasPrefix:@"http"]) {
+            bundleManager.bundleURL = [CodePush bundleURLForReload];
         }
 
         RCTTriggerReloadCommandListeners(@"react-native-code-push: Restart");

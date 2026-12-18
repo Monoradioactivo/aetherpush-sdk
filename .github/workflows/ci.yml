@@ -77,6 +77,9 @@ jobs:
       - name: Android bundle loader tests
         run: node --test test/android-reload/bundle-loader-field.test.mjs
 
+      - name: React Native release watch tests
+        run: node --test .github/scripts/react-native-release-watch.test.mjs
+
   android:
     name: Android (${{ matrix.sample }})
     runs-on: ubuntu-latest
@@ -84,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: [ AetherSmoke076, AetherSmoke086 ]
+        sample: [ AetherSmoke076, AetherSmoke086, AetherSmoke089 ]
     steps:
       - uses: actions/checkout@v7
 
@@ -119,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: [ AetherSmoke076, AetherSmoke086 ]
+        sample: [ AetherSmoke076, AetherSmoke086, AetherSmoke089 ]
     steps:
       - uses: actions/checkout@v7
 

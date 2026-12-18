@@ -78,6 +78,10 @@ There is a both a full unit test suite and a "core" set of unit tests that you m
 
 If you would like to pull the plugin from NPM rather than running the tests on the local version, setup a env variable `NPM=true` to the command. For example: `NPM=true npm run test:ios`.
 
+The test app is created with React Native 0.89.1. To run the suite on another version, set `REACT_NATIVE_VERSION` for the setup step. For example: `REACT_NATIVE_VERSION=0.87.1 npm run test:android`. The legacy architecture only exists up to React Native 0.81, so an `IS_OLD_ARCHITECTURE=true` run also needs `REACT_NATIVE_VERSION` set to 0.81 or earlier.
+
+On Android the test app reaches the mock server at `http://127.0.0.1:3001`, and the suite runs `adb reverse tcp:3001 tcp:3001` before each install. On an Android 17 (API 37) emulator, the React Native 0.89 test app's requests to the emulator's host address `10.0.2.2` never reached the mock server, while the same tests passed through `127.0.0.1` and `adb reverse`. Set `ANDROID_SERVER` to use another address.
+
 #### Default
 
 To run all of the unit tests on Android and iOS:

@@ -42,7 +42,14 @@ handing a JS bundle to a binary whose native side cannot run it.
 ## Requirements
 
 - React Native 0.76 or newer, running the New Architecture (the default since
-  0.76). Tested against 0.76 and 0.86, the latest stable at the time of writing.
+  0.76). CI builds sample apps on 0.76, 0.86 and 0.89, and the end-to-end suite
+  passes on 0.87, 0.88 and 0.89 on both platforms.
+- On iOS, an app that installs its dependencies through CocoaPods. The SDK has
+  no Swift package, and `@react-native-community/cli init` on macOS sets up
+  Swift Package Manager from React Native 0.87 unless you pass `--skip-spm`.
+  On React Native 0.89, an app already on Swift Package Manager goes back to
+  CocoaPods with `npx react-native spm deinit`; on 0.87 and 0.88 it also needs
+  its Podfile restored, as the [iOS setup guide](./docs/setup-ios.md) explains.
 - Apps on the legacy architecture (React Native 0.81 and earlier) should use
   Microsoft's original `react-native-code-push` SDK against Aether's legacy
   endpoints instead. See the Aether migration guide.
@@ -462,9 +469,11 @@ across modes.
 
 ## Development and testing
 
-The repository ships two sample apps under `samples/`, one on React Native 0.76
-(`AetherSmoke076`) and one on 0.86 (`AetherSmoke086`). CI builds each on both
-platforms, which is how the SDK stays honest about its supported range.
+The repository ships three sample apps under `samples/`: `AetherSmoke076` on
+React Native 0.76, `AetherSmoke086` on 0.86 and `AetherSmoke089` on 0.89. CI
+builds each on both platforms, which is how the SDK stays honest about its
+supported range. A scheduled check fails when npm publishes a stable React
+Native minor newer than the newest sample.
 
 Build and run a sample:
 
