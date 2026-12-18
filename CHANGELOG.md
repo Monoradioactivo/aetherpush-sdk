@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.10...v1.6.0) (2026-12-18)
+
+
+### Features
+
+* **sdk:** support React Native 0.87 to 0.89 ([#152](https://github.com/Monoradioactivo/aetherpush-sdk/issues/152)) ([088c627](https://github.com/Monoradioactivo/aetherpush-sdk/commit/088c627835fe5b562696a3ac7d87ac7b337a0c98))
+
 ## [1.5.10](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.9...v1.5.10) (2026-12-18)
 
 
