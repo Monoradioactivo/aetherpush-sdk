@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.10](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.9...v1.5.10) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** update dependency glob to v15 ([#151](https://github.com/Monoradioactivo/aetherpush-sdk/issues/151)) ([f5efce9](https://github.com/Monoradioactivo/aetherpush-sdk/commit/f5efce9091a7558401afc10c289356d1aedb2848))
+
 ## [1.5.9](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.8...v1.5.9) (2026-12-16)
 
 
