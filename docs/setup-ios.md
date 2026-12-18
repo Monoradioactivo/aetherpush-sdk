@@ -4,6 +4,8 @@ Once you've acquired the CodePush plugin, you need to integrate it into the Xcod
 
 ### Plugin Installation and Configuration for React Native 0.76 version and above (iOS)
 
+The SDK installs through CocoaPods only; it has no Swift package. On macOS, `@react-native-community/cli init` sets up Swift Package Manager for React Native 0.87 and later, so create the app with `--skip-spm` to get a CocoaPods project. If the app already uses Swift Package Manager, run `npx react-native spm deinit` in the app directory before step 1. On React Native 0.89, `pod install` refuses to run until you do. On 0.87 and 0.88, the Swift Package Manager setup also deleted three lines from `ios/Podfile`, and `spm deinit` does not put them back. Add them again where they were: `prepare_react_native_project!` after the `platform :ios` line, `config = use_native_modules!` as the first line inside your app's `target` block, and `use_react_native!(` on the line before `:path => config[:reactNativePath],`. Or create the app again with `--skip-spm`. Then run step 1.
+
 1. Run `cd ios && pod install && cd ..` to install all the necessary CocoaPods dependencies.
 
 2. Change bundleUrl on AppDelegate file.
@@ -70,6 +72,10 @@ Once you've acquired the CodePush plugin, you need to integrate it into the Xcod
       #endif
       }
       ```
+
+   **If your app uses a `SceneDelegate`:**
+
+   Apps created from the React Native 0.88 template or later start React Native from `SceneDelegate.swift`, and that class holds `bundleURL()`. Make the same change there: add `import CodePush` to `SceneDelegate.swift` and return `CodePush.bundleURL()` in the release branch of its `bundleURL()`. `AppDelegate.swift` needs no change.
 
 4. Add the Deployment key to `Info.plist`:
 
