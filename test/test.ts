@@ -13,6 +13,37 @@ import Q = require("q");
 import del = require("del");
 import {isOldArchitecture} from "code-push-plugin-testing-framework/script/testConfig";
 
+const ReactNativeVersion: string = process.env.REACT_NATIVE_VERSION || "0.89.1";
+const AndroidLoopbackServerUrl: string = "http://127.0.0.1:3001";
+const LoopbackServerUrl: RegExp = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/;
+
+const CleartextTrafficAttribute: RegExp = /android:usesCleartextTraffic="[^"]*"/;
+const CleartextTrafficAllowed: string = "android:usesCleartextTraffic=\"true\"";
+
+function allowCleartextTraffic(manifestPath: string): void {
+    const manifest: string = fs.readFileSync(manifestPath, "utf8");
+    const allowed: string = CleartextTrafficAttribute.test(manifest)
+        ? manifest.replace(CleartextTrafficAttribute, CleartextTrafficAllowed)
+        : manifest.replace("android:allowBackup=\"false\"", "android:allowBackup=\"false\"\n\t" + CleartextTrafficAllowed);
+    if (!allowed.includes(CleartextTrafficAllowed)) {
+        throw new Error(manifestPath + " has neither a usesCleartextTraffic attribute nor android:allowBackup=\"false\"");
+    }
+    fs.writeFileSync(manifestPath, allowed);
+}
+
+const BridgeSourceURLOverride: string = "  override func sourceURL(for bridge: RCTBridge) -> URL? {\n    self.bundleURL()\n  }\n\n";
+
+function removeBridgeSourceURLOverrideWhenUndeclared(appDelegatePath: string, bridgeDelegateHeaderPath: string): void {
+    if (fs.readFileSync(bridgeDelegateHeaderPath, "utf8").includes("sourceURLForBridge")) {
+        return;
+    }
+    const appDelegate: string = fs.readFileSync(appDelegatePath, "utf8");
+    if (!appDelegate.includes(BridgeSourceURLOverride)) {
+        throw new Error(appDelegatePath + " has no sourceURL(for:) override to remove");
+    }
+    fs.writeFileSync(appDelegatePath, appDelegate.replace(BridgeSourceURLOverride, ""));
+}
+
 interface RNPlatform {
     getBundleName(): string;
 
@@ -66,15 +97,29 @@ class RNAndroid extends Platform.Android implements RNPlatform {
         const AndroidManifest = path.join(innerprojectDirectory, "android", "app", "src", "main", "AndroidManifest.xml");
         TestUtil.replaceString(string, TestUtil.SERVER_URL_PLACEHOLDER, this.getServerUrl());
         TestUtil.replaceString(string, TestUtil.ANDROID_KEY_PLACEHOLDER, this.getDefaultDeploymentKey());
-        TestUtil.replaceString(AndroidManifest, "android:allowBackup=\"false\"", "android:allowBackup=\"false\"" + "\n\t" + "android:usesCleartextTraffic=\"true\"");
+        allowCleartextTraffic(AndroidManifest);
 
 
         return Q<void>(null);
     }
 
+    getServerUrl(): string {
+        return process.env.ANDROID_SERVER || AndroidLoopbackServerUrl;
+    }
+
     installApp(projectDirectory: string): Q.Promise<void> {
         const androidDirectory: string = path.join(projectDirectory, TestConfig.TestAppName, "android");
-        return TestUtil.getProcessOutput("adb install -r " + this.getBinaryPath(projectDirectory), { cwd: androidDirectory }).then(() => { return null; });
+        return this.reverseLoopbackServerPort()
+            .then(() => TestUtil.getProcessOutput("adb install -r " + this.getBinaryPath(projectDirectory), { cwd: androidDirectory }))
+            .then(() => { return null; });
+    }
+
+    private reverseLoopbackServerPort(): Q.Promise<void> {
+        const loopback: RegExpMatchArray = this.getServerUrl().match(LoopbackServerUrl);
+        if (!loopback) {
+            return Q<void>(null);
+        }
+        return TestUtil.getProcessOutput("adb reverse tcp:" + loopback[1] + " tcp:" + loopback[1]).then(() => { return null; });
     }
 
     buildFunction(androidDirectory: string): Q.Promise<void> {
@@ -112,6 +157,8 @@ class RNIOS extends Platform.IOS implements RNPlatform {
         const iOSProject: string = path.join(projectDirectory, TestConfig.TestAppName, "ios");
         const infoPlistPath: string = path.join(iOSProject, TestConfig.TestAppName, "Info.plist");
         const appDelegatePath: string = path.join(iOSProject, TestConfig.TestAppName, "AppDelegate.mm");
+        const appDelegateSwiftPath: string = path.join(iOSProject, TestConfig.TestAppName, "AppDelegate.swift");
+        const bridgeDelegateHeaderPath: string = path.join(projectDirectory, TestConfig.TestAppName, "node_modules", "react-native", "React", "Base", "RCTBridgeDelegate.h");
         const podfilePath: string = path.join(iOSProject, "Podfile");
 
 
@@ -129,7 +176,8 @@ class RNIOS extends Platform.IOS implements RNPlatform {
             .then(TestUtil.copyFile.bind(undefined,
                 path.join(TestConfig.templatePath, "ios", TestConfig.TestAppName, "AppDelegate.swift"),
                 appDelegatePath, true))
-            .then(TestUtil.replaceString.bind(undefined, appDelegatePath, TestUtil.CODE_PUSH_TEST_APP_NAME_PLACEHOLDER, TestConfig.TestAppName));
+            .then(TestUtil.replaceString.bind(undefined, appDelegatePath, TestUtil.CODE_PUSH_TEST_APP_NAME_PLACEHOLDER, TestConfig.TestAppName))
+            .then(() => removeBridgeSourceURLOverrideWhenUndeclared(appDelegateSwiftPath, bridgeDelegateHeaderPath));
     }
 
     installApp(projectDirectory: string): Q.Promise<void> {
@@ -202,7 +250,7 @@ class RNProjectManager extends ProjectManager {
         }
         mkdirp.sync(projectDirectory);
 
-        return TestUtil.getProcessOutput("npx @react-native-community/cli init " + appName + " --version 0.78.0 --install-pods", { cwd: projectDirectory, timeout: 30 * 60 * 1000 })
+        return TestUtil.getProcessOutput("npx @react-native-community/cli init " + appName + " --version " + ReactNativeVersion + " --install-pods --skip-spm", { cwd: projectDirectory, timeout: 30 * 60 * 1000 })
             .then((e) => { console.log(`"npx @react-native-community/cli init ${appName}" success. cwd=${projectDirectory}`); return e; })
             .then(this.copyTemplate.bind(this, templatePath, projectDirectory))
             .then<void>(TestUtil.getProcessOutput.bind(undefined, TestConfig.thisPluginInstallString, { cwd: path.join(projectDirectory, TestConfig.TestAppName) }))

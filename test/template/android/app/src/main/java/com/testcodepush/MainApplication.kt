@@ -18,7 +18,7 @@ import com.microsoft.codepush.react.CodePush
 class MainApplication : Application(), ReactApplication {
 
     override val reactNativeHost: ReactNativeHost =
-      object : DefaultReactNativeHost(this) {
+      object : DefaultReactNativeHost(this@MainApplication) {
         override fun getPackages(): List<ReactPackage> {
           val packages = PackageList(this).packages
           packages.add(TestReloadPackage())
