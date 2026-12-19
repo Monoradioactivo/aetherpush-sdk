@@ -80,6 +80,9 @@ jobs:
       - name: React Native release watch tests
         run: node --test .github/scripts/react-native-release-watch.test.mjs
 
+      - name: Root lockfile passes npm ci
+        run: npm ci --dry-run --ignore-scripts
+
   android:
     name: Android (${{ matrix.sample }})
     runs-on: ubuntu-latest
