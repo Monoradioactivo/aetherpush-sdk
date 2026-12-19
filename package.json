@@ -40,7 +40,7 @@
   "dependencies": {
     "glob": "^15.0.0",
     "hoist-non-react-statics": "^3.3.2",
-    "inquirer": "^8.1.5",
+    "inquirer": "^16.0.0",
     "plist": "^5.0.0",
     "semver": "^7.3.5",
     "xcode": "3.0.1"
