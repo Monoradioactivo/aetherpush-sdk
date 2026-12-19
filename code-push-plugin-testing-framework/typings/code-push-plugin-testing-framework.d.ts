@@ -197,6 +197,7 @@ declare module 'code-push-plugin-testing-framework/script/testConfig' {
 	export const shouldSetup: boolean;
 	export const restartEmulators: boolean;
 	export const isOldArchitecture: boolean;
+	export const usesSwiftPackageManager: boolean;
 
 }
 declare module 'code-push-plugin-testing-framework/script/testUtil' {

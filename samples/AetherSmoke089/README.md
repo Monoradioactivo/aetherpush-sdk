@@ -34,7 +34,7 @@ yarn android
 
 ### iOS
 
-This sample was created with `--skip-spm`, so it installs its iOS dependencies through CocoaPods, the only way the SDK installs. The first time, install CocoaPods itself through the Ruby bundler:
+This sample was created with `--skip-spm`, so it installs its iOS dependencies through CocoaPods. `AetherSmokeSPM089` is the same app on Swift Package Manager. The first time, install CocoaPods itself through the Ruby bundler:
 
 ```sh
 bundle install

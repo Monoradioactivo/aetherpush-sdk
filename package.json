@@ -56,6 +56,9 @@
       "javaPackageName": "com.microsoft.codepush.react"
     }
   },
+  "swiftpmConfig": {
+    "name": "CodePush"
+  },
   "devDependencies": {
     "@types/assert": "^1.5.2",
     "@types/mkdirp": "^1.0.1",

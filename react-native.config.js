@@ -1,4 +1,5 @@
 module.exports = {
+    spm: { name: 'CodePush' },
     dependency: {
         platforms: {
             android: {

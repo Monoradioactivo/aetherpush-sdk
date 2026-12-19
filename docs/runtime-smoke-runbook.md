@@ -2,9 +2,9 @@
 
 How to exercise `@aetherpush/react-native-code-push` end-to-end on a real iOS
 simulator and Android emulator against a live Aether server. This is the manual
-runtime check that CI cannot cover: CI compiles the sample apps in **Debug**,
-which does not bundle JS, so JS resolution and the native update flow are never
-executed there.
+runtime check that CI cannot cover: CI compiles the sample apps and never runs
+them, so JS resolution at runtime and the native update flow are not executed
+there. Only `AetherSmokeSPM089` also builds in **Release**, which bundles JS.
 
 The `samples/AetherSmoke076` (RN 0.76.9) and `samples/AetherSmoke086` (RN 0.86.0)
 apps expose buttons for `sync`, `sync` with `serverPathMode: 'codepush-legacy'`,
@@ -59,7 +59,7 @@ npx react-native run-ios --simulator "iPhone 17 Pro"
 npx react-native run-android
 ```
 
-Each sample tracks `ios/Podfile.lock`. Use `bundle exec pod install` so CocoaPods
+Each CocoaPods sample tracks `ios/Podfile.lock`. Use `bundle exec pod install` so CocoaPods
 matches the version in that sample's `Gemfile.lock`. A system `pod` rewrites the
 lock's `COCOAPODS:` stamp and the checksums.
 

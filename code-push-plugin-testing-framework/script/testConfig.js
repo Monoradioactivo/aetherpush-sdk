@@ -25,3 +25,4 @@ exports.onlyRunCoreTests = TestUtil_1.TestUtil.resolveBooleanVariables(process.e
 exports.shouldSetup = TestUtil_1.TestUtil.readMochaCommandLineFlag(SETUP_FLAG_NAME);
 exports.restartEmulators = TestUtil_1.TestUtil.resolveBooleanVariables(process.env.CLEAN);
 exports.isOldArchitecture = TestUtil_1.TestUtil.resolveBooleanVariables(process.env.IS_OLD_ARCHITECTURE);
+exports.usesSwiftPackageManager = TestUtil_1.TestUtil.resolveBooleanVariables(process.env.SWIFT_PACKAGE_MANAGER);
