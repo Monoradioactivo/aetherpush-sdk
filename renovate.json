@@ -4,6 +4,9 @@
     "config:recommended"
   ],
   "branchPrefix": "chore/renovate-",
+  "constraints": {
+    "npm": "^10.9.0"
+  },
   "prConcurrentLimit": 3,
   "osvVulnerabilityAlerts": true,
   "packageRules": [
