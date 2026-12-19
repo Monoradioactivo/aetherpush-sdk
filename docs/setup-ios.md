@@ -4,9 +4,21 @@ Once you've acquired the CodePush plugin, you need to integrate it into the Xcod
 
 ### Plugin Installation and Configuration for React Native 0.76 version and above (iOS)
 
-The SDK installs through CocoaPods only; it has no Swift package. On macOS, `@react-native-community/cli init` sets up Swift Package Manager for React Native 0.87 and later, so create the app with `--skip-spm` to get a CocoaPods project. If the app already uses Swift Package Manager, run `npx react-native spm deinit` in the app directory before step 1. On React Native 0.89, `pod install` refuses to run until you do. On 0.87 and 0.88, the Swift Package Manager setup also deleted three lines from `ios/Podfile`, and `spm deinit` does not put them back. Add them again where they were: `prepare_react_native_project!` after the `platform :ios` line, `config = use_native_modules!` as the first line inside your app's `target` block, and `use_react_native!(` on the line before `:path => config[:reactNativePath],`. Or create the app again with `--skip-spm`. Then run step 1.
+1. Install the native part of the SDK with the package manager your app uses. On macOS, `@react-native-community/cli init` sets up Swift Package Manager for React Native 0.87 and later, unless you pass `--skip-spm`.
 
-1. Run `cd ios && pod install && cd ..` to install all the necessary CocoaPods dependencies.
+   **Swift Package Manager (React Native 0.87 or later):**
+
+   Run `npx react-native spm update` in the app directory. On React Native 0.89 the app needs no Podfile. On 0.87 and 0.88, keep `ios/Podfile`: `spm update` and the sync step of the Xcode build use it to find the iOS project.
+
+   - If you generated a `Package.swift` for an earlier version of the SDK with `npx react-native spm scaffold` and kept it as a patch, delete that patch first. The SDK now ships its own.
+   - The SDK compiles its own copy of [ZipArchive](https://github.com/ZipArchive/ZipArchive). If your app or another library links ZipArchive too, the build fails with duplicate symbols. Use CocoaPods in that app.
+   - When you release an update for iOS with `aether release-react`, pass `--useHermes`. The CLI looks for Hermes in `Podfile.lock`, which these apps normally do not have.
+
+   **CocoaPods:**
+
+   Set `platform :ios, '15.5'` in `ios/Podfile`, then run `cd ios && pod install && cd ..`.
+
+   If the app is on Swift Package Manager and you want CocoaPods, run `npx react-native spm deinit` in the app directory first. On React Native 0.89, `pod install` refuses to run until you do. On 0.87 and 0.88, the Swift Package Manager setup also deleted three lines from `ios/Podfile`, and `spm deinit` does not put them back. Add them again where they were: `prepare_react_native_project!` after the `platform :ios` line, `config = use_native_modules!` as the first line inside your app's `target` block, and `use_react_native!(` on the line before `:path => config[:reactNativePath],`. Or create the app again with `--skip-spm`.
 
 2. Change bundleUrl on AppDelegate file.
 
