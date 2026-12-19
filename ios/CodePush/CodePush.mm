@@ -97,6 +97,9 @@ static NSDictionary *pendingUpdateBeforeLoadingMark = nil;
 static BOOL runningBinaryBeforeReloadResolve = NO;
 static NSString *loadedPackageHashBeforeReloadResolve = nil;
 static NSHashTable *hostsThatReloadTheirLaunchBundle = nil;
+static NSDate *loadingMarkedAt = nil;
+static UIBackgroundTaskIdentifier loadingBackgroundTask = UIBackgroundTaskInvalid;
+static const NSTimeInterval SecondsAllowedToStartUpdate = 10;
 
 static NSBundle *bundleResourceBundle = nil;
 static NSString *bundleResourceExtension = @"jsbundle";
@@ -660,8 +663,10 @@ static BOOL binaryIdentityChecked = NO;
     NSRecursiveLock *lock = [CodePushPackage updateLock];
     [lock lock];
     @try {
+        [CodePush markPutBackUpdateLoadingAgain];
         NSDictionary *pendingUpdate = [CodePush pendingUpdateForCurrentPackage];
         if (!pendingUpdate) {
+            loadingMarkAwaitsModule = NO;
             return;
         }
 
@@ -674,6 +679,7 @@ static BOOL binaryIdentityChecked = NO;
         if (![pendingUpdate[PendingUpdateIsLoadingKey] boolValue]) {
             if (loadsAnotherBundle) {
                 CPLog(@"Keeping the pending update unloaded, because this JavaScript context runs another bundle.");
+                loadingMarkAwaitsModule = NO;
                 return;
             }
             _isFirstRunAfterUpdate = YES;
@@ -683,6 +689,7 @@ static BOOL binaryIdentityChecked = NO;
             loadingMarkAwaitsModule = NO;
             loadingMarkFromReload = NO;
             pendingUpdateBeforeLoadingMark = nil;
+            [CodePush keepProcessRunningWhileUpdateLoads];
         } else if (loadingMarkAwaitsModule && [pendingPackageHash isEqualToString:loadingMarkedHash]) {
             if (loadsAnotherBundle && loadingMarkFromReload) {
                 CPLog(@"Putting the pending update back to unloaded, because the React host reloaded its launch bundle instead.");
@@ -801,11 +808,99 @@ static BOOL binaryIdentityChecked = NO;
                   isLoading:YES];
     loadingMarkedHash = packageHash;
     loadingMarkAwaitsModule = YES;
+    [self keepProcessRunningWhileUpdateLoads];
+}
+
++ (void)keepProcessRunningWhileUpdateLoads
+{
+    [self stopKeepingProcessRunning];
+    loadingMarkedAt = [NSDate date];
+    UIApplication *application = RCTSharedApplication();
+    if (!application) {
+        return;
+    }
+
+    static dispatch_once_t observeForegroundOnce;
+    dispatch_once(&observeForegroundOnce, ^{
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(applicationReturnedToForeground)
+                                                     name:UIApplicationWillEnterForegroundNotification
+                                                   object:nil];
+    });
+
+    __block UIBackgroundTaskIdentifier backgroundTask = UIBackgroundTaskInvalid;
+    backgroundTask = [application beginBackgroundTaskWithName:@"CodePush update load"
+                                            expirationHandler:^{
+        [self backgroundTimeExpiredForTask:backgroundTask];
+    }];
+    loadingBackgroundTask = backgroundTask;
+}
+
++ (void)stopKeepingProcessRunning
+{
+    if (loadingBackgroundTask == UIBackgroundTaskInvalid) {
+        return;
+    }
+    [RCTSharedApplication() endBackgroundTask:loadingBackgroundTask];
+    loadingBackgroundTask = UIBackgroundTaskInvalid;
+}
+
++ (void)backgroundTimeExpiredForTask:(UIBackgroundTaskIdentifier)backgroundTask
+{
+    NSRecursiveLock *lock = [CodePushPackage updateLock];
+    [lock lock];
+    @try {
+        if (backgroundTask != loadingBackgroundTask) {
+            return;
+        }
+        [self putBackUpdateWhoseRestartIsSuspended];
+        [self stopKeepingProcessRunning];
+    } @finally {
+        [lock unlock];
+    }
+}
+
++ (void)putBackUpdateWhoseRestartIsSuspended
+{
+    NSDictionary *pendingUpdate = [self storedPendingUpdate];
+    if (!loadingMarkAwaitsModule
+        || !loadingMarkFromReload
+        || ![pendingUpdate[PendingUpdateIsLoadingKey] boolValue]
+        || ![pendingUpdate[PendingUpdateHashKey] isEqualToString:loadingMarkedHash]
+        || -[loadingMarkedAt timeIntervalSinceNow] >= SecondsAllowedToStartUpdate) {
+        return;
+    }
+
+    CPLog(@"Putting the pending update back to unloaded, because iOS is suspending the app before the update started.");
+    [self restorePendingUpdate:pendingUpdateBeforeLoadingMark];
+}
+
++ (void)markPutBackUpdateLoadingAgain
+{
+    NSDictionary *pendingUpdate = [self storedPendingUpdate];
+    if (!loadingMarkAwaitsModule
+        || [pendingUpdate[PendingUpdateIsLoadingKey] boolValue]
+        || ![pendingUpdate[PendingUpdateHashKey] isEqualToString:loadingMarkedHash]) {
+        return;
+    }
+
+    [self savePendingUpdate:loadingMarkedHash
+                  isLoading:YES];
+    [self keepProcessRunningWhileUpdateLoads];
+}
+
++ (void)applicationReturnedToForeground
+{
+    NSRecursiveLock *lock = [CodePushPackage updateLock];
+    [lock lock];
+    [self markPutBackUpdateLoadingAgain];
+    [lock unlock];
 }
 
 + (void)undoReloadLoadingMarkTheHostDidNotLoad
 {
     [self restorePendingUpdate:pendingUpdateBeforeLoadingMark];
+    [self stopKeepingProcessRunning];
     isRunningBinaryVersion = runningBinaryBeforeReloadResolve;
     [CodePushPackage setLoadedPackageHash:loadedPackageHashBeforeReloadResolve];
     loadingMarkedHash = nil;
@@ -1113,6 +1208,7 @@ static BOOL binaryIdentityChecked = NO;
     NSUserDefaults *preferences = [NSUserDefaults standardUserDefaults];
     [preferences removeObjectForKey:PendingUpdateKey];
     [preferences synchronize];
+    [self stopKeepingProcessRunning];
     [lock unlock];
 }
 

@@ -300,6 +300,12 @@ that CodePush did not start runs its launch bundle again, and so does a
 CodePush restart on the New Architecture, so a waiting update can wait until
 the next cold start (see `restartApp` in [docs/api-js.md](docs/api-js.md)).
 
+If the user leaves the app while an update loads, the SDK asks iOS for
+background time so the update can start and confirm. On the New Architecture,
+if that time runs out less than 10 seconds into a CodePush restart and the
+update has not loaded the SDK yet, the update goes back to pending. It continues
+when the user returns, or loads on the next launch if iOS ended the app.
+
 You can inspect what is running with `CodePush.getUpdateMetadata()` and control
 restarts by hand with `CodePush.allowRestart()`, `CodePush.disallowRestart()`,
 and `CodePush.restartApp()`.
