@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.6.0...v1.6.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ios:** keep an update whose restart iOS suspended before it ran ([#157](https://github.com/Monoradioactivo/aetherpush-sdk/issues/157)) ([911f747](https://github.com/Monoradioactivo/aetherpush-sdk/commit/911f747230bcdd2b4734bd50991fc787ede4f176))
+
 ## [1.6.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.5.10...v1.6.0) (2026-12-18)
 
 
