@@ -31,8 +31,9 @@ from upstream remain possible under the MIT License and will be recorded here.
 
 - `ios/CodePush/JWT` — JWT library, Copyright (c) Karma Mobility, Inc., MIT
   License (see `ios/CodePush/JWT/LICENSE`)
-- `ios/CodePush/SSZipArchive` — SSZipArchive with minizip, zlib-style license
-  (see `ios/CodePush/SSZipArchive/minizip/LICENSE`)
+- `ios/CodePush/SSZipArchive` — SSZipArchive, Copyright (c) 2013-2021,
+  ZipArchive, MIT License (see `ios/CodePush/SSZipArchive/LICENSE.txt`), with
+  minizip, zlib-style license (see `ios/CodePush/SSZipArchive/minizip/LICENSE`)
 - `ios/CodePush/Base64` — MF_Base64Additions (https://github.com/ekscrypto/Base64)
 
 ## License

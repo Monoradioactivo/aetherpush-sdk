@@ -20,6 +20,9 @@ DerivedData
 *.hmap
 *.ipa
 *.xcuserstate
+.build/
+.swiftpm/
+Package.resolved
 
 # node.js
 #
