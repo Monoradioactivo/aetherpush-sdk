@@ -398,8 +398,10 @@ const UpdateSync2x = "updateSync2x.js";
 const UpdateNotifyApplicationReadyConditional = "updateNARConditional.js";
 const UpdateThrowsBeforeImport = "updateThrowsBeforeImport.js";
 const UpdateFixedUrlReloadBeforeReady = "updateFixedUrlReloadBeforeReady.js";
+const UpdateSlowToStart = "updateSlowToStart.js";
 
-const StandaloneEntryScenarios = [UpdateThrowsBeforeImport];
+const StandaloneEntryScenarios = [UpdateThrowsBeforeImport, UpdateSlowToStart];
+const IosSettingsApp = "com.apple.Preferences";
 
 function endAppAfterUpdateCrashed(targetPlatform: Platform.IPlatform): Q.Promise<void> {
     const emulatorManager = targetPlatform.getEmulatorManager();
@@ -826,6 +828,35 @@ PluginTestingFramework.initializeTests(new RNProjectManager(), supportedTargetPl
                             })
                             .then<void>(() => {
                                 targetPlatform.getEmulatorManager().restartApplication(TestConfig.TestNamespace);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
+                            })
+                            .done(() => { done(); }, (e) => { done(e); });
+                    });
+
+                if (!(targetPlatform instanceof RNIOS)) return;
+
+                TestBuilder.it("localPackage.installOnNextSuspend.endedWhileAway", false,
+                    (done: Mocha.Done) => {
+                        const emulatorManager = targetPlatform.getEmulatorManager();
+                        ServerUtil.updateResponse = { update_info: ServerUtil.createUpdateResponse(false, targetPlatform) };
+
+                        setupUpdateScenario(projectManager, targetPlatform, UpdateSlowToStart, "Update 1 (slow to start)")
+                            .then<void>((updatePath: string) => {
+                                ServerUtil.updatePackagePath = updatePath;
+                                projectManager.runApplication(TestConfig.testRunDirectory, targetPlatform);
+                                return ServerUtil.expectTestMessages([
+                                    ServerUtil.TestMessage.CHECK_UPDATE_AVAILABLE,
+                                    ServerUtil.TestMessage.DOWNLOAD_SUCCEEDED,
+                                    ServerUtil.TestMessage.UPDATE_INSTALLED]);
+                            })
+                            .then<void>(() => {
+                                emulatorManager.launchInstalledApplication(IosSettingsApp);
+                                return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE])
+                                    .timeout(20000, "The update did not start while the app was away.");
+                            })
+                            .then<void>(() => Q.delay(2000))
+                            .then<void>(() => {
+                                emulatorManager.restartApplication(TestConfig.TestNamespace);
                                 return ServerUtil.expectTestMessages([ServerUtil.TestMessage.DEVICE_READY_AFTER_UPDATE]);
                             })
                             .done(() => { done(); }, (e) => { done(e); });
