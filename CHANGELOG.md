@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.6.1...v1.7.0) (2026-12-19)
+
+
+### Features
+
+* **sdk:** install the iOS SDK through Swift Package Manager ([#159](https://github.com/Monoradioactivo/aetherpush-sdk/issues/159)) ([d747f98](https://github.com/Monoradioactivo/aetherpush-sdk/commit/d747f9818e89d115902336919fc8c2129281bbdf))
+
 ## [1.6.1](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.6.0...v1.6.1) (2026-12-19)
 
 
