@@ -80,6 +80,8 @@ If you would like to pull the plugin from NPM rather than running the tests on t
 
 The test app is created with React Native 0.89.1. To run the suite on another version, set `REACT_NATIVE_VERSION` for the setup step. For example: `REACT_NATIVE_VERSION=0.87.1 npm run test:android`. The legacy architecture only exists up to React Native 0.81, so an `IS_OLD_ARCHITECTURE=true` run also needs `REACT_NATIVE_VERSION` set to 0.81 or earlier.
 
+The iOS test app installs its dependencies through CocoaPods. Set `SWIFT_PACKAGE_MANAGER=true` for the setup and test steps to build it through Swift Package Manager instead. For example: `SWIFT_PACKAGE_MANAGER=true npm run test:ios`. This needs React Native 0.89 or later.
+
 On Android the test app reaches the mock server at `http://127.0.0.1:3001`, and the suite runs `adb reverse tcp:3001 tcp:3001` before each install. On an Android 17 (API 37) emulator, the React Native 0.89 test app's requests to the emulator's host address `10.0.2.2` never reached the mock server, while the same tests passed through `127.0.0.1` and `adb reverse`. Set `ANDROID_SERVER` to use another address.
 
 #### Default

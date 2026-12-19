@@ -44,6 +44,21 @@ function removeBridgeSourceURLOverrideWhenUndeclared(appDelegatePath: string, br
     fs.writeFileSync(appDelegatePath, appDelegate.replace(BridgeSourceURLOverride, ""));
 }
 
+function installPods(iOSProject: string): Q.Promise<string> {
+    return TestUtil.copyFile(path.join(TestConfig.templatePath, "ios", "Podfile"), path.join(iOSProject, "Podfile"), true)
+        .then(() => TestUtil.getProcessOutput(`RCT_NEW_ARCH_ENABLED=${TestConfig.isOldArchitecture ? 0 : 1} pod install`, { cwd: iOSProject }));
+}
+
+function installSwiftPackages(iOSProject: string): Q.Promise<string> {
+    const appDirectory: string = path.dirname(iOSProject);
+    const packageJsonPath: string = path.join(appDirectory, "package.json");
+    const packageJson: { swiftpmConfig?: { modules: { name: string, path: string }[] } } = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+    packageJson.swiftpmConfig = { modules: [{ name: "TestReload", path: "ios/TestReload" }] };
+    fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2));
+    del.sync([path.join(iOSProject, "Podfile")], { force: true });
+    return TestUtil.getProcessOutput("npx react-native spm update --yes", { cwd: appDirectory });
+}
+
 interface RNPlatform {
     getBundleName(): string;
 
@@ -159,11 +174,9 @@ class RNIOS extends Platform.IOS implements RNPlatform {
         const appDelegatePath: string = path.join(iOSProject, TestConfig.TestAppName, "AppDelegate.mm");
         const appDelegateSwiftPath: string = path.join(iOSProject, TestConfig.TestAppName, "AppDelegate.swift");
         const bridgeDelegateHeaderPath: string = path.join(projectDirectory, TestConfig.TestAppName, "node_modules", "react-native", "React", "Base", "RCTBridgeDelegate.h");
-        const podfilePath: string = path.join(iOSProject, "Podfile");
+        const installNativeDependencies: (iOSProject: string) => Q.Promise<string> = TestConfig.usesSwiftPackageManager ? installSwiftPackages : installPods;
 
-
-        return TestUtil.copyFile(path.join(TestConfig.templatePath, "ios", "Podfile"), podfilePath, true)
-            .then(() => TestUtil.getProcessOutput(`RCT_NEW_ARCH_ENABLED=${TestConfig.isOldArchitecture ? 0 : 1} pod install`, { cwd: iOSProject }))
+        return installNativeDependencies(iOSProject)
             .then(TestUtil.replaceString.bind(undefined, infoPlistPath,
                 "</dict>\n</plist>",
                 "<key>CodePushDeploymentKey</key>\n\t<string>" + this.getDefaultDeploymentKey() + "</string>\n\t<key>CodePushServerURL</key>\n\t<string>" + this.getServerUrl() + "</string>\n\t</dict>\n</plist>"))
@@ -188,10 +201,13 @@ class RNIOS extends Platform.IOS implements RNPlatform {
 
     buildApp(projectDirectory: string): Q.Promise<void> {
         const iOSProject: string = path.join(projectDirectory, TestConfig.TestAppName, "ios");
+        const buildContainer: string = TestConfig.usesSwiftPackageManager
+            ? "-project " + path.join(iOSProject, TestConfig.TestAppName) + ".xcodeproj"
+            : "-workspace " + path.join(iOSProject, TestConfig.TestAppName) + ".xcworkspace";
 
         return this.getEmulatorManager().getTargetEmulator()
             .then((targetEmulator: string) => {
-                return TestUtil.getProcessOutput("xcodebuild -workspace " + path.join(iOSProject, TestConfig.TestAppName) + ".xcworkspace -scheme " + TestConfig.TestAppName +
+                return TestUtil.getProcessOutput("xcodebuild " + buildContainer + " -scheme " + TestConfig.TestAppName +
                     " -configuration Release -destination \"platform=iOS Simulator,id=" + targetEmulator + "\" -derivedDataPath DerivedData", { cwd: iOSProject, timeout: 8 * 60 * 1000, maxBuffer: 1024 * 1024 * 5000, noLogStdOut: true });
             })
             .then<void>(
@@ -250,7 +266,9 @@ class RNProjectManager extends ProjectManager {
         }
         mkdirp.sync(projectDirectory);
 
-        return TestUtil.getProcessOutput("npx @react-native-community/cli init " + appName + " --version " + ReactNativeVersion + " --install-pods --skip-spm", { cwd: projectDirectory, timeout: 30 * 60 * 1000 })
+        const nativeDependencyFlags: string = TestConfig.usesSwiftPackageManager ? "" : " --install-pods --skip-spm";
+
+        return TestUtil.getProcessOutput("npx @react-native-community/cli init " + appName + " --version " + ReactNativeVersion + nativeDependencyFlags, { cwd: projectDirectory, timeout: 30 * 60 * 1000 })
             .then((e) => { console.log(`"npx @react-native-community/cli init ${appName}" success. cwd=${projectDirectory}`); return e; })
             .then(this.copyTemplate.bind(this, templatePath, projectDirectory))
             .then<void>(TestUtil.getProcessOutput.bind(undefined, TestConfig.thisPluginInstallString, { cwd: path.join(projectDirectory, TestConfig.TestAppName) }))
