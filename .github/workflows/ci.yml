@@ -80,6 +80,9 @@ jobs:
       - name: React Native release watch tests
         run: node --test .github/scripts/react-native-release-watch.test.mjs
 
+      - name: Swift package file tests
+        run: node --test test/swift-package/package-files.test.mjs
+
       - name: Root lockfile passes npm ci
         run: npm ci --dry-run --ignore-scripts
 
@@ -171,6 +174,61 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build | xcbeautify --renderer github-actions
 
+  ios-swift-package:
+    name: iOS (Swift Package Manager)
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      SAMPLE: AetherSmokeSPM089
+      SDK_IN_SAMPLE: node_modules/@aetherpush/react-native-code-push
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: samples/AetherSmokeSPM089/package-lock.json
+
+      - name: Install sample dependencies
+        working-directory: samples/AetherSmokeSPM089
+        run: npm ci
+
+      - name: Replace the linked SDK with the packed tarball
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd "samples/$SAMPLE"
+          npm install --no-save --ignore-scripts "$RUNNER_TEMP"/aetherpush-react-native-code-push-*.tgz
+          if [[ -L "$SDK_IN_SAMPLE" || ! -f "$SDK_IN_SAMPLE/Package.swift" ]]; then
+            echo "::error::The sample does not use the packed SDK."
+            exit 1
+          fi
+
+      - name: Set up Swift Package Manager
+        working-directory: samples/AetherSmokeSPM089
+        run: |
+          set -o pipefail
+          npx react-native spm update --yes 2>&1 | tee "$RUNNER_TEMP/spm-update.log"
+          if grep -q "Codegen failed" "$RUNNER_TEMP/spm-update.log"; then
+            echo "::error::React Native could not generate the native code for the sample."
+            exit 1
+          fi
+
+      - name: Build iOS simulator
+        working-directory: samples/AetherSmokeSPM089/ios
+        run: |
+          set -o pipefail
+          for configuration in Debug Release; do
+            xcodebuild -project "${SAMPLE}.xcodeproj" \
+              -scheme "${SAMPLE}" \
+              -sdk iphonesimulator \
+              -configuration "$configuration" \
+              -derivedDataPath build/derived-data \
+              CODE_SIGNING_ALLOWED=NO \
+              build | xcbeautify --renderer github-actions
+          done
+
   native-ci:
     name: Native CI
     needs:
@@ -178,6 +236,7 @@ jobs:
       - workflow-guards
       - android
       - ios
+      - ios-swift-package
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -204,4 +263,10 @@ jobs:
         if: ${{ needs.ios.result != 'success' }}
         run: |
           echo "::error::An iOS build job did not succeed; see the iOS matrix."
+          exit 1
+
+      - name: Require the Swift Package Manager build
+        if: ${{ needs.ios-swift-package.result != 'success' }}
+        run: |
+          echo "::error::The Swift Package Manager build did not succeed; see the iOS (Swift Package Manager) job."
           exit 1
