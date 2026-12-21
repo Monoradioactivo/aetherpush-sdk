@@ -12,7 +12,7 @@ Once you've acquired the CodePush plugin, you need to integrate it into the Xcod
 
    - If you generated a `Package.swift` for an earlier version of the SDK with `npx react-native spm scaffold` and kept it as a patch, delete that patch first. The SDK now ships its own.
    - The SDK compiles its own copy of [ZipArchive](https://github.com/ZipArchive/ZipArchive). If your app or another library links ZipArchive too, the build fails with duplicate symbols. Use CocoaPods in that app.
-   - When you release an update for iOS with `aether release-react`, pass `--useHermes`. The CLI looks for Hermes in `Podfile.lock`, which these apps normally do not have.
+   - Since CLI 0.17.3, `aether release-react` detects Hermes from the Xcode project React Native set up for Swift Package Manager. Commit `ios/<App>.xcodeproj/.spm-injected.json` so CI sees it. With CLI 0.17.2 or older, pass `--useHermes` when you release an update for iOS. `aetherpush-deploy-action` v0.8.1 and older pin CLI 0.17.2; set its `use-hermes` input to `true`.
 
    **CocoaPods:**
 
