@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.7.0...v1.7.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** remove the react-native link hooks and inquirer, plist, semver, glob and xcode ([#165](https://github.com/Monoradioactivo/aetherpush-sdk/issues/165)) ([a2df873](https://github.com/Monoradioactivo/aetherpush-sdk/commit/a2df873e12c53687770d1b57c15c761a34355f11))
+
 ## [1.7.0](https://github.com/Monoradioactivo/aetherpush-sdk/compare/v1.6.1...v1.7.0) (2026-12-19)
 
 
